@@ -214,7 +214,7 @@ class ChronicleBackend:
     def complete_password_reset(self, email: str, code: str, new_password: str) -> None:
         email = email.strip()
         code = code.strip()
-        if not re.fullmatch(r"\\d{6}", code):
+        if not re.fullmatch(r"\d{6}", code):
             raise BackendError("Код восстановления должен состоять из 6 цифр.")
         if len(new_password) < 6:
             raise BackendError("Новый пароль должен содержать не менее 6 символов.")
