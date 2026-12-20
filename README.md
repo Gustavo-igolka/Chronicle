@@ -4,7 +4,7 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.9 (account foundation)
+## Current status — Chronicle 1.0 (social foundation in development)
 
 Chronicle 0.8 improves automatic artwork discovery and keeps the Chronicle 0.7 game icons:
 
@@ -27,7 +27,7 @@ Chronicle 0.9 introduces an optional online account connected to the RKC Studio 
 - Signing out returns to local guest mode and does not delete the local library or play history.
 - Account and profile operations require an internet connection; the rest of the launcher remains usable offline.
 
-At this stage, the account provides a Chronicle identity/profile and protected sign-in. Friend requests, direct messages, online presence, and cloud synchronization of game libraries are not implemented yet; they are planned follow-up features. Signing in does not currently unlock game-launcher features that are already available in guest mode.
+Chronicle 1.0 development adds the first social features on top of the 0.9 account foundation: username search, incoming and outgoing friend requests, friend lists, removing friends, and blocking/unblocking users. These features require sign-in. The game library, launching, playtime, backups, and Steam integration remain local and continue to work in guest mode. Direct messages, online presence, and cloud synchronization are still planned follow-up milestones.
 
 For the six-digit password recovery flow, set the Supabase Auth **Reset Password** email template to include `{{ .Token }}` (for example: `Your Chronicle recovery code is {{ .Token }}`). The app then verifies this code with Auth and updates the password through the authenticated user endpoint. No service-role key is used.
 
@@ -99,11 +99,10 @@ Unsigned applications can still trigger antivirus heuristics; the current build 
 
 ## Planned development
 
-1. Friend requests, blocking, and friend lists.
-2. Direct messages with realtime delivery.
-3. Online presence and notifications.
-4. Optional cloud sync for selected Chronicle profile and game metadata.
-5. Improved recovery of interrupted game sessions, Steam playtime synchronization, themes, and localization.
+1. Direct messages with realtime delivery and private conversation access.
+2. Online presence and notifications.
+3. Optional cloud sync for selected Chronicle profile and game metadata.
+4. Improved recovery of interrupted game sessions, Steam playtime synchronization, themes, and localization.
 
 ## Credits
 
