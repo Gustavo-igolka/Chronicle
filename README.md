@@ -4,28 +4,31 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.3
+## Current status — Chronicle 0.4
 
-Chronicle now opens on a redesigned home dashboard with:
+Chronicle 0.4 adds launch control and data portability:
 
-- A welcome panel and a featured recently played game.
-- Quick library metrics: game count, total playtime, and favorites.
-- A home-page selection of recently played or recently added games.
-- A shortcut to relaunch the most recently played game.
-- Navigation with a clearly highlighted active section.
-- A statistics page with total playtime, game count, launch count, and a playtime leaderboard.
+- Per-game launch arguments, with quoted arguments supported.
+- Per-game working directory, defaulting to the folder containing the game's executable.
+- Optional confirmation before launching a game.
+- Persistent launch history with timestamps, duration, and session status.
+- Clearable launch history.
+- ZIP backup and restore for the Chronicle library, covers, settings, and launch history.
 
-The library also includes:
+The home dashboard includes a featured recent game, library metrics, recent game cards, and a quick relaunch action. Statistics include total playtime, game count, launch count, and a playtime leaderboard.
 
-- Manual game import by selecting an `.exe` file.
-- Game cards with cover artwork and a details view.
-- Editable game title, category, description, cover, and favorite status.
-- Search across game names, categories, and descriptions.
-- Category filtering, favorites-only view, and sorting by date added, name, or playtime.
-- Game launching and session-time tracking.
-- Per-game last-launch timestamp and launch counter.
+The library also supports manual EXE import, cover artwork, editable metadata, favorites, search, category filtering, sorting, and session-time tracking.
 
-Chronicle stores its library in `%APPDATA%\\Chronicle\\library.json` and imported cover images in `%APPDATA%\\Chronicle\\covers`. Existing library records remain compatible: missing metadata fields are filled with defaults. Chronicle stores paths and metadata only; it does not move, copy, or delete game files. Cover images selected by the user are copied into Chronicle's own data folder; the original image stays untouched.
+## Data and safety
+
+Chronicle stores its data in `%APPDATA%\\Chronicle`:
+
+- `library.json` — game paths and metadata.
+- `covers\\` — copies of cover images selected by the user.
+- `launch_history.json` — recent launch records.
+- `settings.json` — application preferences.
+
+Existing library records remain compatible; missing fields are filled with defaults. Chronicle stores paths and metadata only. It does not move, copy, or delete game files. Backup archives contain Chronicle's metadata and cover images, **not installed games or game saves**. Restore replaces Chronicle's library/history/settings with the contents of the selected backup; review the confirmation prompt before proceeding.
 
 ## Run from source
 
@@ -40,9 +43,7 @@ python app.py
 
 ## Build a Windows application
 
-Double-click **`build.bat`** in the project folder. It creates an isolated `.venv` build environment, installs the project dependencies, and builds Chronicle.
-
-The build uses PyInstaller's `onedir` mode and disables UPX compression. This avoids UPX packing and keeps build dependencies separate from your global Python installation. It does **not** guarantee that every antivirus will accept an unsigned executable; false positives can still happen.
+Double-click **`build.bat`** in the project folder. It creates an isolated `.venv` build environment and builds Chronicle using PyInstaller `onedir` mode with UPX disabled.
 
 The executable will be here:
 
@@ -50,24 +51,14 @@ The executable will be here:
 dist\\Chronicle\\Chronicle.exe
 ```
 
-You can pin this executable to Start or create a desktop shortcut. Python is required to build the application, but not to run the packaged build.
+Unsigned applications can still trigger antivirus heuristics; the current build settings do not guarantee universal antivirus acceptance.
 
-Manual build:
+## Planned development
 
-```powershell
-py -m pip install pyinstaller
-py -m PyInstaller --noconfirm --clean --windowed --name Chronicle app.py
-```
-
-## Project direction
-
-Planned development:
-
-1. Per-game launch options, arguments, and custom working directories.
-2. Improved session tracking, including more resilient handling of interrupted sessions.
-3. Settings, themes, localization, and backup/restore.
-4. Safe, user-controlled game discovery with folder selection and exclusions.
-5. Packaging and testing the Windows release, including a clean-machine test.
+1. Safe, user-controlled game discovery with folder selection and exclusions.
+2. Improved recovery of interrupted game sessions.
+3. Themes, localization, and further interface customization.
+4. Release packaging and clean-machine testing.
 
 ## Credits
 
