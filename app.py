@@ -17,7 +17,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QMainWindow, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
+    QMainWindow, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QStackedWidget,
     QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -358,7 +358,7 @@ class GameDiscoveryDialog(QDialog):
         self.roots_list.addItem(str(resolved))
 
     def add_root(self):
-        path = QFileDialog.getExistingDirectory(self, "Выбери папку для поиска игр", "C:\\\\")
+        path = QFileDialog.getExistingDirectory(self, "Выбери папку для поиска игр", "C:/")
         if path:
             self.add_root_path(Path(path))
 
@@ -378,6 +378,11 @@ class GameDiscoveryDialog(QDialog):
         scanned = 0
         skipped = 0
         candidates = []
+        cancelled = False
+        progress = QProgressDialog("Поиск исполняемых файлов…", "Отмена", 0, 0, self)
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.show()
         self.scan_status.setText("Идёт поиск…")
         QApplication.processEvents()
         try:
@@ -389,9 +394,12 @@ class GameDiscoveryDialog(QDialog):
                         and not name.startswith(".")
                     ]
                     scanned += 1
-                    if scanned % 100 == 0:
+                    if scanned % 25 == 0:
                         self.scan_status.setText(f"Проверено папок: {scanned:,} · найдено EXE: {len(candidates)}")
                         QApplication.processEvents()
+                        if progress.wasCanceled():
+                            cancelled = True
+                            break
                     for filename in files:
                         if not filename.lower().endswith(".exe"):
                             continue
@@ -415,11 +423,12 @@ class GameDiscoveryDialog(QDialog):
                             break
                     if len(candidates) >= 500:
                         break
-                if len(candidates) >= 500:
+                if len(candidates) >= 500 or cancelled:
                     break
         except (OSError, PermissionError) as error:
             self.scan_status.setText(f"Поиск прерван: {error}")
         finally:
+            progress.close()
             self.scan_button.setEnabled(True)
 
         self.found_paths = sorted(set(candidates), key=lambda value: value.casefold())
@@ -430,8 +439,9 @@ class GameDiscoveryDialog(QDialog):
             item.setCheckState(Qt.Checked)
             self.results.addItem(item)
         suffix = " (показаны первые 500)" if len(candidates) >= 500 else ""
+        state = "Поиск отменён. " if cancelled else ""
         self.scan_status.setText(
-            f"Найдено: {len(self.found_paths)} · пропущено: {skipped} · проверено папок: {scanned}{suffix}"
+            f"{state}Найдено: {len(self.found_paths)} · пропущено: {skipped} · проверено папок: {scanned}{suffix}"
         )
         if not self.found_paths:
             self.scan_status.setText("Подходящие EXE не найдены. Можно добавить папку на C: или выбрать её вручную.")
