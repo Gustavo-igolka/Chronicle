@@ -21,12 +21,15 @@ Chronicle 0.9 introduces an optional online account connected to the RKC Studio 
 - Users can register and sign in with email and password.
 - If email confirmation is enabled in Supabase Auth, registration asks the user to confirm the email before signing in.
 - A Chronicle profile stores a unique username, display name, bio, and status text.
+- Users can request a password-reset code by email from the account dialog, enter the six-digit code, and set a new password without knowing the old one.
 - The account session is restored on startup. The refresh token is protected with Windows DPAPI for the current Windows user; the password is never stored by Chronicle.
 - The app uses only the project's public publishable API key. It never contains a Supabase service-role or secret key.
 - Signing out returns to local guest mode and does not delete the local library or play history.
 - Account and profile operations require an internet connection; the rest of the launcher remains usable offline.
 
-The current account foundation does not yet include friend requests, direct messages, online presence, or cloud synchronization of game libraries.
+At this stage, the account provides a Chronicle identity/profile and protected sign-in. Friend requests, direct messages, online presence, and cloud synchronization of game libraries are not implemented yet; they are planned follow-up features. Signing in does not currently unlock game-launcher features that are already available in guest mode.
+
+For the six-digit password recovery flow, set the Supabase Auth **Reset Password** email template to include `{{ .Token }}` (for example: `Your Chronicle recovery code is {{ .Token }}`). The app then verifies this code with Auth and updates the password through the authenticated user endpoint. No service-role key is used.
 
 Chronicle 0.6 Steam library import remains available:
 
