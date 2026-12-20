@@ -12,6 +12,7 @@ from typing import Any
 
 SUPABASE_URL = "https://ljljtvywrmkmamhzyqha.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_1Sl3av1ub0piHKAM54BFDg_8wJ8hAF6"
+PASSWORD_RESET_URL = "https://ljljtvywrmkmamhzyqha.supabase.co/functions/v1/chronicle-password-reset"
 SESSION_FILE = Path(os.getenv("APPDATA", str(Path.home()))) / "Chronicle" / "auth_session.bin"
 PROFILE_FIELDS = "id,username,display_name,avatar_url,bio,status_text"
 
@@ -204,6 +205,17 @@ class ChronicleBackend:
             self._accept_auth_response(data)
             self.ensure_profile(username, display_name)
         return data
+
+    def request_password_reset(self, email: str) -> None:
+        email = email.strip()
+        if not email:
+            raise BackendError("Введи электронную почту.")
+        redirect = urllib.parse.urlencode({"redirect_to": PASSWORD_RESET_URL})
+        self._request(
+            f"/auth/v1/recover?{redirect}",
+            "POST",
+            {"email": email},
+        )
 
     def sign_in(self, email: str, password: str) -> dict[str, Any]:
         data = self._request(
