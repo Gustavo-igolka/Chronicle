@@ -370,3 +370,164 @@ class ChronicleBackend:
             self.profile = rows[0]
             return self.profile
         raise BackendError("Профиль не удалось обновить.")
+
+    def _social_profiles(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
+        ids = sorted({str(value) for value in user_ids if value})
+        if not ids:
+            return {}
+        query = urllib.parse.urlencode({
+            "id": f"in.({','.join(ids)})",
+            "select": "id,username,display_name,avatar_url,bio,status_text",
+        })
+        rows = self._request(
+            f"/rest/v1/chronicle_profiles?{query}",
+            access_token=self.access_token,
+        )
+        return {str(row["id"]): row for row in rows if isinstance(row, dict) and row.get("id")}
+
+    def get_social_data(self) -> dict[str, list[dict[str, Any]]]:
+        if not self.is_authenticated:
+            raise BackendError("Войди в аккаунт Chronicle, чтобы открыть друзей.")
+        relation_query = urllib.parse.urlencode({
+            "or": f"(requester_id.eq.{self.user_id},addressee_id.eq.{self.user_id})",
+            "select": "id,requester_id,addressee_id,status,created_at",
+            "order": "created_at.desc",
+            "limit": "500",
+        })
+        relations = self._request(
+            f"/rest/v1/chronicle_friendships?{relation_query}",
+            access_token=self.access_token,
+        )
+        block_query = urllib.parse.urlencode({
+            "blocker_id": f"eq.{self.user_id}",
+            "select": "blocked_id,created_at",
+            "order": "created_at.desc",
+        })
+        blocks = self._request(
+            f"/rest/v1/chronicle_blocks?{block_query}",
+            access_token=self.access_token,
+        )
+        relations = relations if isinstance(relations, list) else []
+        blocks = blocks if isinstance(blocks, list) else []
+        peer_ids = []
+        for relation in relations:
+            peer_ids.append(
+                relation["addressee_id"] if relation["requester_id"] == self.user_id
+                else relation["requester_id"]
+            )
+        peer_ids.extend(str(row.get("blocked_id") or "") for row in blocks)
+        profiles = self._social_profiles(peer_ids)
+        blocked_ids = {str(row.get("blocked_id")) for row in blocks}
+        result: dict[str, list[dict[str, Any]]] = {
+            "friends": [], "incoming": [], "outgoing": [], "blocked": []
+        }
+        for relation in relations:
+            peer_id = (
+                str(relation["addressee_id"]) if relation["requester_id"] == self.user_id
+                else str(relation["requester_id"])
+            )
+            profile = profiles.get(peer_id)
+            if not profile or peer_id in blocked_ids:
+                continue
+            item = {**profile, "friendship_id": relation["id"], "created_at": relation["created_at"]}
+            if relation["status"] == "accepted":
+                result["friends"].append(item)
+            elif relation["status"] == "pending":
+                result["outgoing" if relation["requester_id"] == self.user_id else "incoming"].append(item)
+        for row in blocks:
+            profile = profiles.get(str(row.get("blocked_id")))
+            if profile:
+                result["blocked"].append(profile)
+        return result
+
+    def search_users(self, username: str) -> list[dict[str, Any]]:
+        if not self.is_authenticated:
+            raise BackendError("Войди в аккаунт Chronicle, чтобы искать пользователей.")
+        term = username.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,24}", term):
+            raise BackendError("Для поиска введи никнейм: латиница, цифры или _.")
+        query = urllib.parse.urlencode({
+            "username": f"ilike.*{term}*",
+            "select": "id,username,display_name,avatar_url,bio,status_text",
+            "order": "username.asc",
+            "limit": "30",
+        })
+        rows = self._request(
+            f"/rest/v1/chronicle_profiles?{query}",
+            access_token=self.access_token,
+        )
+        return [
+            row for row in (rows if isinstance(rows, list) else [])
+            if str(row.get("id")) != self.user_id
+        ]
+
+    def send_friend_request(self, other_user_id: str) -> None:
+        if not self.is_authenticated:
+            raise BackendError("Сначала войди в аккаунт Chronicle.")
+        if not other_user_id or other_user_id == self.user_id:
+            raise BackendError("Нельзя отправить заявку самому себе.")
+        self._request(
+            "/rest/v1/chronicle_friendships",
+            "POST",
+            {"requester_id": self.user_id, "addressee_id": other_user_id, "status": "pending"},
+            access_token=self.access_token,
+            prefer="return=minimal",
+        )
+
+    def respond_friend_request(self, friendship_id: str, accept: bool) -> None:
+        if not self.is_authenticated:
+            raise BackendError("Сначала войди в аккаунт Chronicle.")
+        query = urllib.parse.urlencode({
+            "id": f"eq.{friendship_id}",
+            "addressee_id": f"eq.{self.user_id}",
+            "status": "eq.pending",
+        })
+        rows = self._request(
+            f"/rest/v1/chronicle_friendships?{query}",
+            "PATCH",
+            {"status": "accepted" if accept else "declined"},
+            access_token=self.access_token,
+            prefer="return=representation",
+        )
+        if not isinstance(rows, list) or not rows:
+            raise BackendError("Заявка уже обработана или больше недоступна.")
+
+    def remove_friend(self, friendship_id: str) -> None:
+        if not self.is_authenticated:
+            raise BackendError("Сначала войди в аккаунт Chronicle.")
+        query = urllib.parse.urlencode({
+            "id": f"eq.{friendship_id}",
+            "or": f"(requester_id.eq.{self.user_id},addressee_id.eq.{self.user_id})",
+        })
+        self._request(
+            f"/rest/v1/chronicle_friendships?{query}",
+            "DELETE",
+            access_token=self.access_token,
+        )
+
+    def block_user(self, other_user_id: str) -> None:
+        if not self.is_authenticated:
+            raise BackendError("Сначала войди в аккаунт Chronicle.")
+        if not other_user_id or other_user_id == self.user_id:
+            raise BackendError("Нельзя заблокировать этот аккаунт.")
+        self._request(
+            "/rest/v1/chronicle_blocks",
+            "POST",
+            {"blocker_id": self.user_id, "blocked_id": other_user_id},
+            access_token=self.access_token,
+            prefer="return=minimal",
+        )
+
+    def unblock_user(self, other_user_id: str) -> None:
+        if not self.is_authenticated:
+            raise BackendError("Сначала войди в аккаунт Chronicle.")
+        query = urllib.parse.urlencode({
+            "blocker_id": f"eq.{self.user_id}",
+            "blocked_id": f"eq.{other_user_id}",
+        })
+        self._request(
+            f"/rest/v1/chronicle_blocks?{query}",
+            "DELETE",
+            access_token=self.access_token,
+        )
+
