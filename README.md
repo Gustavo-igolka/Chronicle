@@ -4,18 +4,21 @@
 
 > Your games. Your history.
 
-## Current status
+## Current status — Chronicle 0.2
 
-The first working prototype is in place. It currently supports:
+The library interface has been expanded. Current features:
 
-- A dark desktop interface with Home, Library, and Statistics sections.
-- Manually adding Windows games by selecting an `.exe` file.
-- Launching a game using its executable and parent folder as the working directory.
-- A local JSON library stored in `%APPDATA%\\Chronicle\\library.json`.
-- Basic session-time tracking, recorded when a launched process exits.
-- An initial scan routine for common game locations (not yet exposed in the UI).
+- Dark desktop interface with Home, Library, and Statistics sections.
+- Game cards with cover artwork and a details view.
+- Manual game import by selecting an `.exe` file.
+- Editable game title, category, description, cover, and favorite status.
+- Search across game names, categories, and descriptions.
+- Category filtering, favorites-only view, and sorting by date added, name, or playtime.
+- Game launching and basic session-time tracking.
+- Local JSON library stored in `%APPDATA%\\Chronicle\\library.json`.
+- Imported cover images stored in `%APPDATA%\\Chronicle\\covers`.
 
-The library stores paths and metadata only. Chronicle does not move, copy, or delete game files.
+The 0.2 update preserves existing library entries and their fields, adding defaults for the new metadata. Chronicle stores paths and metadata only: it does not move, copy, or delete game files. Cover images selected by the user are copied into Chronicle's own data folder; the original image stays untouched.
 
 ## Run from source
 
@@ -30,17 +33,17 @@ python app.py
 
 ## Build a Windows application
 
-The easiest way is to double-click **`build.bat`** in the project folder. It installs PyInstaller if needed and builds Chronicle.
+Double-click **`build.bat`** in the project folder. It installs PyInstaller if needed and builds Chronicle.
 
-When the script finishes, the executable will be here:
+The executable will be here:
 
 ```text
 dist\\Chronicle\\Chronicle.exe
 ```
 
-You can pin this executable to Start or create a desktop shortcut. Python is still required to build the application, but it is not required on a computer that only runs the packaged build.
+You can pin this executable to Start or create a desktop shortcut. Python is required to build the application, but not to run the packaged build.
 
-You can also build manually:
+Manual build:
 
 ```powershell
 py -m pip install pyinstaller
@@ -51,12 +54,11 @@ py -m PyInstaller --noconfirm --clean --windowed --name Chronicle app.py
 
 Planned development:
 
-1. Improve the library UI with editable metadata, cover art, sorting, and categories.
-2. Add a safe, user-controlled game discovery workflow with folder selection and exclusions.
-3. Add per-game launch options, arguments, and custom working directories.
-4. Improve session tracking and add launch history.
-5. Add settings, themes, localization, and backup/restore.
-6. Package and test the Windows release, including a clean-machine test.
+1. Safe, user-controlled game discovery with folder selection and exclusions.
+2. Per-game launch options, arguments, and custom working directories.
+3. Improved session tracking and launch history.
+4. Settings, themes, localization, and backup/restore.
+5. Packaging and testing the Windows release, including a clean-machine test.
 
 ## Credits
 
