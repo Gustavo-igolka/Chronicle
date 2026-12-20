@@ -95,6 +95,16 @@ class GameArtworkWorker(QThread):
 
     def run(self):
         COVERS_DIR.mkdir(parents=True, exist_ok=True)
+        steam_roots = []
+        for variable, fallback in (
+            ("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+            ("PROGRAMFILES", r"C:\Program Files"),
+            ("LOCALAPPDATA", str(Path.home() / "AppData/Local")),
+        ):
+            base = Path(os.environ.get(variable, fallback))
+            steam_roots.extend((base / "Steam", base / "Programs" / "Steam"))
+        local_cache_dirs = [root / "appcache" / "librarycache" for root in steam_roots]
+
         for app_id, _name in self.games:
             if self.isInterruptionRequested():
                 break
@@ -102,31 +112,62 @@ class GameArtworkWorker(QThread):
             if destination.is_file():
                 self.cover_ready.emit(app_id, str(destination))
                 continue
+
+            # Prefer Steam's own downloaded artwork cache: no network required.
+            cache_names = (
+                f"{app_id}_library_600x900.jpg",
+                f"{app_id}_library_600x900_2x.jpg",
+                f"{app_id}_header.jpg",
+                f"{app_id}_library_hero.jpg",
+                f"{app_id}_library_capsule.jpg",
+            )
+            saved = False
+            for cache_dir in local_cache_dirs:
+                for cache_name in cache_names:
+                    cached = cache_dir / cache_name
+                    try:
+                        if cached.is_file() and not QImage(str(cached)).isNull():
+                            shutil.copy2(cached, destination)
+                            saved = True
+                            break
+                    except OSError:
+                        continue
+                if saved:
+                    break
+            if saved:
+                self.cover_ready.emit(app_id, str(destination))
+                continue
+
+            # Try current and legacy public Steam CDN paths.
             urls = (
+                f"https://shared.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900.jpg",
+                f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/library_600x900.jpg",
                 f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/library_600x900.jpg",
+                f"https://shared.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg",
+                f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/header.jpg",
                 f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
+                f"https://shared.steamstatic.com/store_item_assets/steam/apps/{app_id}/capsule_616x353.jpg",
             )
             for url in urls:
                 if self.isInterruptionRequested():
                     break
                 try:
                     request = urllib.request.Request(
-                        url, headers={"User-Agent": "Chronicle/0.7 (RKC Studio)"}
+                        url, headers={"User-Agent": "Chronicle/0.8 (RKC Studio)"}
                     )
-                    with urllib.request.urlopen(request, timeout=3) as response:
+                    with urllib.request.urlopen(request, timeout=6) as response:
                         data = response.read(8 * 1024 * 1024 + 1)
-                    if len(data) > 8 * 1024 * 1024 or not data.startswith((b"\xff\xd8", b"\x89PNG", b"RIFF")):
+                    if len(data) > 8 * 1024 * 1024:
                         continue
-                    temp = destination.with_suffix(".jpg.tmp")
-                    temp.write_bytes(data)
-                    if QImage(str(temp)).isNull():
-                        temp.unlink(missing_ok=True)
+                    image = QImage.fromData(data)
+                    if image.isNull() or image.width() < 80 or image.height() < 60:
                         continue
-                    temp.replace(destination)
+                    image.save(str(destination), "JPEG", quality=92)
                     self.cover_ready.emit(app_id, str(destination))
                     break
                 except (OSError, urllib.error.URLError, TimeoutError):
                     continue
+
 
 
 class GameEditDialog(QDialog):
