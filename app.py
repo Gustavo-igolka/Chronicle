@@ -17,6 +17,8 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QFileInfo
 from PySide6.QtGui import QImage, QPixmap
+from chronicle_backend import ChronicleBackend
+
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -707,10 +709,223 @@ class SteamDiscoveryDialog(QDialog):
 
 
 
+class BackendTask(QThread):
+    completed = Signal(bool, object)
+
+    def __init__(self, operation, parent=None):
+        super().__init__(parent)
+        self.operation = operation
+
+    def run(self):
+        try:
+            self.completed.emit(True, self.operation())
+        except Exception as error:
+            self.completed.emit(False, str(error))
+
+
+class AccountDialog(QDialog):
+    def __init__(self, backend: ChronicleBackend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.worker = None
+        self.setWindowTitle("Аккаунт Chronicle")
+        self.setMinimumWidth(470)
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        title = QLabel("Аккаунт Chronicle")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        self.status = QLabel()
+        self.status.setObjectName("Muted")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+
+        form = QFormLayout()
+        self.email = QLineEdit()
+        self.email.setPlaceholderText("name@example.com")
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.Password)
+        self.password.setPlaceholderText("Не менее 6 символов")
+        self.username = QLineEdit()
+        self.username.setPlaceholderText("Например, Player_01")
+        self.display_name = QLineEdit()
+        self.display_name.setPlaceholderText("Как тебя показывать")
+        self.bio = QTextEdit()
+        self.bio.setPlaceholderText("Немного о себе")
+        self.bio.setFixedHeight(72)
+        self.status_text = QLineEdit()
+        self.status_text.setPlaceholderText("Статус")
+        form.addRow("Электронная почта", self.email)
+        form.addRow("Пароль", self.password)
+        form.addRow("Никнейм", self.username)
+        form.addRow("Отображаемое имя", self.display_name)
+        form.addRow("О себе", self.bio)
+        form.addRow("Статус", self.status_text)
+        layout.addLayout(form)
+
+        actions = QHBoxLayout()
+        self.login_button = QPushButton("Войти")
+        self.signup_button = QPushButton("Создать аккаунт")
+        self.save_button = QPushButton("Сохранить профиль")
+        self.logout_button = QPushButton("Выйти")
+        self.logout_button.setObjectName("SecondaryButton")
+        self.close_button = QPushButton("Закрыть")
+        self.close_button.setObjectName("SecondaryButton")
+        actions.addWidget(self.login_button)
+        actions.addWidget(self.signup_button)
+        actions.addWidget(self.save_button)
+        actions.addWidget(self.logout_button)
+        actions.addStretch()
+        actions.addWidget(self.close_button)
+        layout.addLayout(actions)
+
+        self.login_button.clicked.connect(self.sign_in)
+        self.signup_button.clicked.connect(self.sign_up)
+        self.save_button.clicked.connect(self.save_profile)
+        self.logout_button.clicked.connect(self.sign_out)
+        self.close_button.clicked.connect(self.accept)
+        self._show_account_state()
+
+    def _show_account_state(self):
+        authenticated = self.backend.is_authenticated
+        profile = self.backend.profile or {}
+        self.email.setText(self.backend.email if authenticated else self.email.text())
+        self.email.setReadOnly(authenticated)
+        self.password.setVisible(not authenticated)
+        self.username.setText(str(profile.get("username", "")))
+        self.display_name.setText(str(profile.get("display_name", "")))
+        self.bio.setPlainText(str(profile.get("bio", "")))
+        self.status_text.setText(str(profile.get("status_text", "")))
+        self.username.setVisible(True)
+        self.display_name.setVisible(True)
+        self.bio.setVisible(authenticated)
+        self.status_text.setVisible(authenticated)
+        self.login_button.setVisible(not authenticated)
+        self.signup_button.setVisible(not authenticated)
+        self.save_button.setVisible(authenticated)
+        self.logout_button.setVisible(authenticated)
+        if authenticated:
+            self.status.setText(
+                f"Выполнен вход: {self.backend.email or 'аккаунт Chronicle'}. "
+                "Локальная библиотека продолжает работать независимо от аккаунта."
+            )
+        else:
+            self.status.setText(
+                "Гостевой режим активен. Вход необязателен: игры, библиотека и статистика "
+                "работают локально."
+            )
+
+    def _start(self, operation, on_success):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self._set_busy(True)
+        self.worker = BackendTask(operation, self)
+        self.worker.completed.connect(lambda ok, result: self._finish_task(ok, result, on_success))
+        self.worker.start()
+
+    def _set_busy(self, busy: bool):
+        for button in (
+            self.login_button, self.signup_button, self.save_button,
+            self.logout_button, self.close_button,
+        ):
+            button.setEnabled(not busy)
+        self.status.setText("Связываемся с Chronicle Backend…" if busy else self.status.text())
+
+    def _finish_task(self, ok: bool, result: object, on_success):
+        self._set_busy(False)
+        if not ok:
+            QMessageBox.warning(self, "Chronicle Backend", str(result))
+            self._show_account_state()
+            return
+        on_success(result)
+
+    def sign_in(self):
+        email = self.email.text().strip()
+        password = self.password.text()
+        if not email or not password:
+            QMessageBox.information(self, "Аккаунт Chronicle", "Введи электронную почту и пароль.")
+            return
+
+        def done(_result):
+            self._show_account_state()
+            QMessageBox.information(self, "Chronicle", "Вход выполнен. Сессия сохранена защищённо.")
+        self._start(lambda: self.backend.sign_in(email, password), done)
+
+    def sign_up(self):
+        email = self.email.text().strip()
+        password = self.password.text()
+        username = self.username.text().strip()
+        display_name = self.display_name.text().strip()
+        if not email or not password:
+            QMessageBox.information(self, "Аккаунт Chronicle", "Введи электронную почту и пароль.")
+            return
+        if len(password) < 6:
+            QMessageBox.information(self, "Аккаунт Chronicle", "Пароль должен содержать не менее 6 символов.")
+            return
+        if username and not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username):
+            QMessageBox.information(
+                self, "Аккаунт Chronicle",
+                "Никнейм: 3–24 символа, только латиница, цифры и _."
+            )
+            return
+
+        def done(result):
+            if self.backend.is_authenticated:
+                self._show_account_state()
+                QMessageBox.information(self, "Chronicle", "Аккаунт создан. Добро пожаловать!")
+            else:
+                self.status.setText(
+                    "Запрос регистрации отправлен. Проверь почту и подтверди адрес, "
+                    "затем вернись сюда и войди."
+                )
+                QMessageBox.information(
+                    self, "Chronicle",
+                    "Регистрация отправлена. Если подтверждение почты включено, сначала "
+                    "подтверди адрес из письма, затем выполни вход."
+                )
+        self._start(
+            lambda: self.backend.sign_up(email, password, username, display_name),
+            done,
+        )
+
+    def save_profile(self):
+        username = self.username.text().strip()
+        display_name = self.display_name.text().strip()
+        bio = self.bio.toPlainText()
+        status_text = self.status_text.text()
+        self._start(
+            lambda: self.backend.update_profile(username, display_name, bio, status_text),
+            lambda _result: (
+                self._show_account_state(),
+                QMessageBox.information(self, "Chronicle", "Профиль сохранён."),
+            ),
+        )
+
+    def sign_out(self):
+        self._start(
+            self.backend.sign_out,
+            lambda _result: (
+                self._show_account_state(),
+                QMessageBox.information(
+                    self, "Chronicle", "Выход выполнен. Chronicle продолжает работать в гостевом режиме."
+                ),
+            ),
+        )
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+
 class ChronicleWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.games = load_library()
+        self.backend = ChronicleBackend()
+        self.backend_restore_worker = None
         self.current_processes: dict[str, tuple[subprocess.Popen, float, str]] = {}
         self.history = self.load_history()
         self.settings = self.load_settings()
@@ -720,6 +935,7 @@ class ChronicleWindow(QMainWindow):
         self.build_ui()
         self.refresh_library()
         self.start_artwork_downloads()
+        self.start_backend_session_restore()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.collect_finished_sessions)
         self.timer.start(1500)
@@ -740,7 +956,11 @@ class ChronicleWindow(QMainWindow):
         studio.setObjectName("Muted")
         side.addWidget(brand)
         side.addWidget(studio)
-        side.addSpacing(34)
+        self.account_button = QPushButton("◉   Аккаунт · Гость")
+        self.account_button.setObjectName("NavButton")
+        self.account_button.clicked.connect(self.show_account_dialog)
+        side.addWidget(self.account_button)
+        side.addSpacing(24)
         self.nav_home = QPushButton("⌂   Главная")
         self.nav_library = QPushButton("▦   Библиотека")
         self.nav_stats = QPushButton("◷   Статистика")
@@ -799,6 +1019,34 @@ class ChronicleWindow(QMainWindow):
         self.nav_stats.clicked.connect(lambda: self.show_page(2, "Статистика"))
         self.apply_styles()
         self.show_page(0, "Главная")
+
+    def start_backend_session_restore(self):
+        self.backend_restore_worker = BackendTask(self.backend.restore_session, self)
+        self.backend_restore_worker.completed.connect(self.on_backend_session_restored)
+        self.backend_restore_worker.start()
+
+    def on_backend_session_restored(self, ok: bool, result: object):
+        if ok and result:
+            self.refresh_account_button()
+        elif not ok:
+            self.account_button.setToolTip(
+                "Не удалось восстановить онлайн-сессию. Локальный гостевой режим доступен."
+            )
+
+    def refresh_account_button(self):
+        if self.backend.is_authenticated:
+            profile = self.backend.profile or {}
+            label = str(profile.get("display_name") or profile.get("username") or self.backend.email)
+            self.account_button.setText(f"◉   {label[:18]}")
+            self.account_button.setToolTip(self.backend.email)
+        else:
+            self.account_button.setText("◉   Аккаунт · Гость")
+            self.account_button.setToolTip("Вход необязателен. Локальная библиотека работает без аккаунта.")
+
+    def show_account_dialog(self):
+        dialog = AccountDialog(self.backend, self)
+        dialog.exec()
+        self.refresh_account_button()
 
     def build_library_page(self):
         page = QWidget()
@@ -1552,6 +1800,9 @@ class ChronicleWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Не удалось запустить игру:\n{error}")
 
     def closeEvent(self, event):
+        auth_worker = getattr(self, "backend_restore_worker", None)
+        if auth_worker is not None and auth_worker.isRunning():
+            auth_worker.wait(13000)
         worker = getattr(self, "artwork_worker", None)
         if worker is not None and worker.isRunning():
             worker.requestInterruption()
