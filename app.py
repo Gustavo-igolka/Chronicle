@@ -1166,7 +1166,7 @@ class ChronicleWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             APP_NAME,
-            f"Убрать «{game.get('name', 'Unknown game')}» из библиотеки Chronicle?\\n\\n"
+            f"Убрать «{game.get('name', 'Unknown game')}» из библиотеки Chronicle?\n\n"
             "Будет удалена только запись из библиотеки. Файлы игры, папка установки "
             "и сохранения на компьютере останутся нетронутыми.",
             QMessageBox.Yes | QMessageBox.No,
