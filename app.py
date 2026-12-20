@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -470,6 +471,144 @@ class GameDiscoveryDialog(QDialog):
         self.accept()
 
 
+def discover_steam_games() -> list[dict[str, str]]:
+    """Read installed Steam app manifests without scanning game folders."""
+    candidates = []
+    program_files = Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
+    program_files_64 = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
+    candidates.extend([
+        program_files / "Steam",
+        program_files_64 / "Steam",
+        local_app_data / "Programs" / "Steam",
+    ])
+
+    steam_roots = []
+    seen = set()
+    for root in candidates:
+        try:
+            key = str(root.resolve()).casefold()
+        except OSError:
+            continue
+        if root.is_dir() and key not in seen:
+            steam_roots.append(root)
+            seen.add(key)
+
+    libraries = []
+    for root in steam_roots:
+        libraries.append(root)
+        vdf = root / "steamapps" / "libraryfolders.vdf"
+        try:
+            content = vdf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for raw_path in re.findall(r'"path"\s*"([^"]+)"', content, flags=re.IGNORECASE):
+            library = Path(raw_path.replace("\\\\", "\\"))
+            try:
+                key = str(library.resolve()).casefold()
+            except OSError:
+                continue
+            if library.is_dir() and key not in seen:
+                libraries.append(library)
+                seen.add(key)
+
+    found = []
+    app_ids = set()
+    for library in libraries:
+        manifests = library / "steamapps"
+        if not manifests.is_dir():
+            continue
+        try:
+            files = list(manifests.glob("appmanifest_*.acf"))
+        except OSError:
+            continue
+        for manifest in files:
+            try:
+                content = manifest.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            app_id = re.search(r'"appid"\s*"(\d+)"', content, re.IGNORECASE)
+            name = re.search(r'"name"\s*"([^"]+)"', content, re.IGNORECASE)
+            install_dir = re.search(r'"installdir"\s*"([^"]+)"', content, re.IGNORECASE)
+            if not app_id or not name or not install_dir:
+                continue
+            app_id = app_id.group(1)
+            if app_id in app_ids:
+                continue
+            app_ids.add(app_id)
+            game_dir = manifests / "common" / install_dir.group(1)
+            found.append({
+                "steam_appid": app_id,
+                "name": name.group(1),
+                "install_dir": str(game_dir),
+            })
+    return sorted(found, key=lambda item: item["name"].casefold())
+
+
+class SteamDiscoveryDialog(QDialog):
+    def __init__(self, games: list[dict[str, str]], existing_ids: set[str], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Импорт игр Steam — Chronicle")
+        self.setMinimumSize(650, 520)
+        self.selected_games = []
+        layout = QVBoxLayout(self)
+        title = QLabel("Найденные игры Steam")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        note = QLabel(
+            "Chronicle читает локальные манифесты Steam. Игры будут запускаться через Steam "
+            "по AppID, а не через найденный EXE. Файлы игр не изменяются."
+        )
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.results = QListWidget()
+        layout.addWidget(self.results, 1)
+        available = [game for game in games if game["steam_appid"] not in existing_ids]
+        for game in available:
+            item = QListWidgetItem(f'{game["name"]}  ·  AppID {game["steam_appid"]}')
+            item.setData(Qt.UserRole, game)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            self.results.addItem(item)
+        if not available:
+            self.results.addItem("Новых установленных игр Steam не найдено.")
+        buttons = QHBoxLayout()
+        select_all = QPushButton("Выбрать все")
+        select_none = QPushButton("Снять выбор")
+        close = QPushButton("Закрыть")
+        add = QPushButton("Добавить выбранные")
+        select_all.setObjectName("SecondaryButton")
+        select_none.setObjectName("SecondaryButton")
+        buttons.addWidget(select_all)
+        buttons.addWidget(select_none)
+        buttons.addStretch()
+        buttons.addWidget(close)
+        buttons.addWidget(add)
+        layout.addLayout(buttons)
+        select_all.clicked.connect(lambda: self.set_all_checked(True))
+        select_none.clicked.connect(lambda: self.set_all_checked(False))
+        close.clicked.connect(self.reject)
+        add.clicked.connect(self.accept_selected)
+
+    def set_all_checked(self, checked: bool):
+        for index in range(self.results.count()):
+            item = self.results.item(index)
+            if item.flags() & Qt.ItemIsUserCheckable:
+                item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+
+    def accept_selected(self):
+        self.selected_games = [
+            self.results.item(index).data(Qt.UserRole)
+            for index in range(self.results.count())
+            if self.results.item(index).flags() & Qt.ItemIsUserCheckable
+            and self.results.item(index).checkState() == Qt.Checked
+        ]
+        self.accept()
+
+
+
+
 class ChronicleWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -520,6 +659,9 @@ class ChronicleWindow(QMainWindow):
         discover = QPushButton("⌕   Найти игры")
         discover.clicked.connect(self.discover_games)
         side.addWidget(discover)
+        steam_discover = QPushButton("▣   Найти игры Steam")
+        steam_discover.clicked.connect(self.discover_steam_games)
+        side.addWidget(steam_discover)
         add = QPushButton("+   Добавить вручную")
         add.clicked.connect(self.add_game)
         side.addWidget(add)
@@ -1112,6 +1254,42 @@ class ChronicleWindow(QMainWindow):
         self.refresh_library()
         QMessageBox.information(self, APP_NAME, f"Добавлено игр: {added}.")
 
+    def discover_steam_games(self):
+        try:
+            discovered = discover_steam_games()
+        except Exception as error:
+            QMessageBox.warning(self, APP_NAME, f"Не удалось прочитать библиотеки Steam:\\n{error}")
+            return
+        existing_ids = {str(game.get("steam_appid", "")) for game in self.games if game.get("steam_appid")}
+        dialog = SteamDiscoveryDialog(discovered, existing_ids, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        added = 0
+        for game in dialog.selected_games:
+            if any(str(entry.get("steam_appid", "")) == game["steam_appid"] for entry in self.games):
+                continue
+            self.games.append({
+                "name": game["name"],
+                "executable": "",
+                "steam_appid": game["steam_appid"],
+                "steam_install_dir": game["install_dir"],
+                "play_seconds": 0,
+                "added_at": int(time.time()),
+                "description": "Игра из библиотеки Steam.",
+                "category": "Без категории",
+                "favorite": False,
+                "cover": "",
+                "launch_args": "",
+                "working_directory": "",
+                "last_played_at": 0,
+                "launch_count": 0,
+            })
+            added += 1
+        if added:
+            save_library(self.games)
+            self.refresh_library()
+        QMessageBox.information(self, APP_NAME, f"Добавлено игр Steam: {added}.")
+
     def add_game(self):
         path, _ = QFileDialog.getOpenFileName(self, "Выбери исполняемый файл игры", "", "Программы (*.exe)")
         if path:
@@ -1180,6 +1358,42 @@ class ChronicleWindow(QMainWindow):
         return True
 
     def launch_game(self, game):
+        steam_appid = str(game.get("steam_appid", "") or "").strip()
+        if steam_appid.isdigit():
+            if self.settings.get("confirm_launch", False):
+                answer = QMessageBox.question(
+                    self, APP_NAME,
+                    f"Передать запуск игры «{game.get('name', 'Unknown game')}» клиенту Steam?"
+                )
+                if answer != QMessageBox.Yes:
+                    return
+            try:
+                os.startfile(f"steam://rungameid/{steam_appid}")
+                started = int(time.time())
+                game["last_played_at"] = started
+                game["launch_count"] = int(game.get("launch_count", 0) or 0) + 1
+                self.history.insert(0, {
+                    "id": uuid.uuid4().hex,
+                    "name": game.get("name", "Unknown game"),
+                    "executable": "",
+                    "steam_appid": steam_appid,
+                    "started_at": started,
+                    "duration_seconds": 0,
+                    "status": "передано Steam; время игры не отслеживается",
+                })
+                self.history = self.history[:500]
+                self.save_history()
+                save_library(self.games)
+                self.refresh_history()
+                self.refresh_home()
+                self.refresh_stats()
+            except OSError as error:
+                QMessageBox.critical(
+                    self, APP_NAME,
+                    f"Не удалось передать запуск Steam. Проверь, установлен ли клиент Steam и зарегистрирована ли ссылка steam://.\\n{error}"
+                )
+            return
+
         executable = str(game.get("executable", ""))
         if self.settings.get("confirm_launch", False):
             answer = QMessageBox.question(self, APP_NAME, f"Запустить игру «{game.get('name', 'Unknown game')}»?")
