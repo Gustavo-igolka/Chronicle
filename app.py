@@ -115,7 +115,7 @@ class GameArtworkWorker(QThread):
                     )
                     with urllib.request.urlopen(request, timeout=3) as response:
                         data = response.read(8 * 1024 * 1024 + 1)
-                    if len(data) > 8 * 1024 * 1024 or not data.startswith((b"\\xff\\xd8", b"\\x89PNG", b"RIFF")):
+                    if len(data) > 8 * 1024 * 1024 or not data.startswith((b"\xff\xd8", b"\x89PNG", b"RIFF")):
                         continue
                     temp = destination.with_suffix(".jpg.tmp")
                     temp.write_bytes(data)
