@@ -44,7 +44,8 @@ def load_library() -> list[dict[str, Any]]:
         game = dict(item)  # Preserve all fields from older library versions.
         for key, value in {"name": "Unknown game", "executable": "", "play_seconds": 0,
                            "added_at": 0, "description": "", "category": "Без категории",
-                           "favorite": False, "cover": ""}.items():
+                           "favorite": False, "cover": "", "last_played_at": 0,
+                           "launch_count": 0}.items():
             game.setdefault(key, value)
         games.append(game)
     return games
@@ -311,7 +312,7 @@ class ChronicleWindow(QMainWindow):
         self.stack.addWidget(self.home_page)
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.stats_page)
-        self.stack.setCurrentIndex(1)
+        self.stack.setCurrentIndex(0)
         content_layout.addWidget(self.stack)
         root_layout.addWidget(sidebar)
         root_layout.addWidget(content)
@@ -361,38 +362,170 @@ class ChronicleWindow(QMainWindow):
     def build_home_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 24, 0, 0)
-        hero = QLabel("Твои игры. Твоя история.")
-        hero.setObjectName("HeroTitle")
-        subtitle = QLabel("Единое место для игр, установленных на твоём компьютере.")
-        subtitle.setObjectName("Muted")
+        layout.setContentsMargins(0, 20, 0, 0)
+        layout.setSpacing(18)
+
+        hero = QFrame()
+        hero.setObjectName("HeroPanel")
+        hero_layout = QHBoxLayout(hero)
+        hero_layout.setContentsMargins(26, 22, 26, 22)
+        hero_layout.setSpacing(22)
+
+        intro = QVBoxLayout()
+        intro.setSpacing(10)
+        eyebrow = QLabel("RKC STUDIO  /  GAME LIBRARY")
+        eyebrow.setObjectName("Eyebrow")
+        title = QLabel("Твои игры.\nТвоя история.")
+        title.setObjectName("HeroTitle")
+        subtitle = QLabel("Собери свою игровую коллекцию в одном месте.\nЗапускай игры и следи за своей историей.")
+        subtitle.setObjectName("HeroSubtitle")
+        subtitle.setWordWrap(True)
+        intro.addWidget(eyebrow)
+        intro.addWidget(title)
+        intro.addWidget(subtitle)
+        intro.addStretch()
+
+        actions = QHBoxLayout()
+        self.home_library_button = QPushButton("Открыть библиотеку")
+        self.home_library_button.setObjectName("SecondaryButton")
+        self.home_library_button.clicked.connect(lambda: self.show_page(1, "Моя библиотека"))
+        self.home_play_button = QPushButton("▶  Играть снова")
+        self.home_play_button.setEnabled(False)
+        self.home_play_button.clicked.connect(self.launch_last_played)
+        actions.addWidget(self.home_library_button)
+        actions.addWidget(self.home_play_button)
+        actions.addStretch()
+        intro.addLayout(actions)
+        hero_layout.addLayout(intro, 1)
+
+        feature = QFrame()
+        feature.setObjectName("FeaturedGame")
+        feature.setFixedWidth(300)
+        feature_layout = QVBoxLayout(feature)
+        feature_layout.setContentsMargins(14, 12, 14, 14)
+        feature_layout.setSpacing(7)
+        feature_caption = QLabel("ТВОЯ ПОСЛЕДНЯЯ ИГРА")
+        feature_caption.setObjectName("Eyebrow")
+        self.home_feature_title = QLabel("Библиотека пока пуста")
+        self.home_feature_title.setObjectName("FeaturedTitle")
+        self.home_feature_title.setWordWrap(True)
+        self.home_cover = QLabel("CHRONICLE")
+        self.home_cover.setObjectName("HomeCover")
+        self.home_cover.setFixedSize(270, 125)
+        self.home_cover.setAlignment(Qt.AlignCenter)
+        feature_layout.addWidget(feature_caption)
+        feature_layout.addWidget(self.home_feature_title)
+        feature_layout.addWidget(self.home_cover)
+        hero_layout.addWidget(feature)
         layout.addWidget(hero)
-        layout.addWidget(subtitle)
-        layout.addSpacing(28)
-        layout.addWidget(QLabel("Недавно добавленные"))
-        self.recent_list = QListWidget()
-        self.recent_list.itemDoubleClicked.connect(lambda _item: self.show_page(1, "Моя библиотека"))
-        layout.addWidget(self.recent_list)
-        layout.addStretch()
+
+        metrics = QHBoxLayout()
+        metrics.setSpacing(12)
+
+        def make_metric(caption):
+            frame = QFrame()
+            frame.setObjectName("MetricCard")
+            metric_layout = QVBoxLayout(frame)
+            metric_layout.setContentsMargins(16, 12, 16, 12)
+            metric_layout.setSpacing(4)
+            caption_label = QLabel(caption.upper())
+            caption_label.setObjectName("Eyebrow")
+            value_label = QLabel("0")
+            value_label.setObjectName("MetricValue")
+            metric_layout.addWidget(caption_label)
+            metric_layout.addWidget(value_label)
+            return frame, value_label
+
+        card, self.home_games_value = make_metric("Игр в библиотеке")
+        metrics.addWidget(card)
+        card, self.home_time_value = make_metric("Общее время")
+        metrics.addWidget(card)
+        card, self.home_favorites_value = make_metric("Избранное")
+        metrics.addWidget(card)
+        layout.addLayout(metrics)
+
+        section = QHBoxLayout()
+        self.home_recent_title = QLabel("Недавно добавленные")
+        self.home_recent_title.setObjectName("SectionTitle")
+        self.home_recent_note = QLabel("")
+        self.home_recent_note.setObjectName("Muted")
+        section.addWidget(self.home_recent_title)
+        section.addStretch()
+        section.addWidget(self.home_recent_note)
+        layout.addLayout(section)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        self.home_cards_host = QWidget()
+        self.home_cards_grid = QGridLayout(self.home_cards_host)
+        self.home_cards_grid.setContentsMargins(0, 2, 8, 8)
+        self.home_cards_grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.home_cards_grid.setHorizontalSpacing(14)
+        self.home_cards_grid.setVerticalSpacing(14)
+        scroll.setWidget(self.home_cards_host)
+        layout.addWidget(scroll, 1)
         return page
 
     def build_stats_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 28, 0, 0)
-        layout.addWidget(QLabel("Общее время в играх"))
-        self.stats_text = QLabel()
-        self.stats_text.setObjectName("HeroTitle")
+        layout.setContentsMargins(0, 24, 0, 0)
+        layout.setSpacing(18)
+
+        intro = QLabel("Твоя игровая статистика")
+        intro.setObjectName("SectionTitle")
+        layout.addWidget(intro)
+
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+
+        def make_stat(caption):
+            frame = QFrame()
+            frame.setObjectName("MetricCard")
+            box = QVBoxLayout(frame)
+            box.setContentsMargins(18, 15, 18, 15)
+            box.setSpacing(5)
+            name = QLabel(caption.upper())
+            name.setObjectName("Eyebrow")
+            value = QLabel("0")
+            value.setObjectName("MetricValue")
+            box.addWidget(name)
+            box.addWidget(value)
+            cards.addWidget(frame)
+            return value
+
+        self.stats_text = make_stat("Общее время")
+        self.stats_games_value = make_stat("Игр в библиотеке")
+        self.stats_launches_value = make_stat("Всего запусков")
+        layout.addLayout(cards)
+
         self.stats_details = QLabel()
         self.stats_details.setObjectName("Muted")
-        layout.addWidget(self.stats_text)
         layout.addWidget(self.stats_details)
+
+        top_title = QLabel("Больше всего времени")
+        top_title.setObjectName("SectionTitle")
+        layout.addWidget(top_title)
+        self.stats_top_games = QListWidget()
+        self.stats_top_games.setMinimumHeight(260)
+        layout.addWidget(self.stats_top_games)
         layout.addStretch()
         return page
 
     def apply_styles(self):
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #11151d; color: #e8edf7; font-family: Segoe UI; font-size: 14px; }
+            #HeroPanel { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #202d43, stop:1 #182231); border: 1px solid #30415b; border-radius: 17px; }
+            #FeaturedGame { background: #151d2a; border: 1px solid #34445d; border-radius: 12px; }
+            #Eyebrow { color: #91a5c5; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
+            #HeroSubtitle { color: #aab8cd; font-size: 14px; }
+            #FeaturedTitle { color: #f0f4fc; font-size: 16px; font-weight: 700; }
+            #HomeCover { background: #26354b; color: #8193b0; border-radius: 8px; font-size: 18px; font-weight: 800; letter-spacing: 2px; }
+            #MetricCard { background: #1b2330; border: 1px solid #2b3545; border-radius: 12px; }
+            #MetricValue { color: #f2f5fc; font-size: 23px; font-weight: 750; }
+            #SectionTitle { font-size: 19px; font-weight: 700; color: #edf2fb; }
+            #NavButton[active="true"] { background: #293a59; color: #ffffff; border-left: 3px solid #6f96f8; padding-left: 9px; }
             #Sidebar { background: #171d28; border-right: 1px solid #252e3d; }
             #Brand { font-size: 25px; font-weight: 800; letter-spacing: 2px; color: #f3f6ff; }
             #PageTitle { font-size: 27px; font-weight: 700; }
@@ -423,6 +556,10 @@ class ChronicleWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         self.page_title.setText(title)
         self.search.setVisible(index == 1)
+        for page_index, button in enumerate((self.nav_home, self.nav_library, self.nav_stats)):
+            button.setProperty("active", page_index == index)
+            button.style().unpolish(button)
+            button.style().polish(button)
         if index == 1:
             self.refresh_library()
         elif index == 0:
@@ -481,18 +618,94 @@ class ChronicleWindow(QMainWindow):
         self.refresh_home()
 
     def refresh_home(self):
-        if not hasattr(self, "recent_list"):
+        if not hasattr(self, "home_cards_grid"):
             return
-        self.recent_list.clear()
-        recent = sorted(self.games, key=lambda g: int(g.get("added_at", 0) or 0), reverse=True)[:8]
-        for game in recent:
-            self.recent_list.addItem(f"{game.get('name', 'Unknown game')}   ·   {game.get('category', 'Без категории')}")
+
+        while self.home_cards_grid.count():
+            item = self.home_cards_grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        total_seconds = sum(int(g.get("play_seconds", 0) or 0) for g in self.games)
+        favorites = sum(1 for g in self.games if g.get("favorite", False))
+        self.home_games_value.setText(str(len(self.games)))
+        self.home_time_value.setText(playtime(total_seconds))
+        self.home_favorites_value.setText(str(favorites))
+
+        played = [g for g in self.games if int(g.get("last_played_at", 0) or 0) > 0]
+        if played:
+            featured = max(played, key=lambda g: int(g.get("last_played_at", 0) or 0))
+            self.home_recent_title.setText("Недавно запускались")
+        elif self.games:
+            featured = max(self.games, key=lambda g: int(g.get("added_at", 0) or 0))
+            self.home_recent_title.setText("Недавно добавленные")
+        else:
+            featured = None
+            self.home_recent_title.setText("Твоя библиотека")
+
+        if featured:
+            self.home_feature_title.setText(str(featured.get("name", "Unknown game")))
+            cover = load_cover(str(featured.get("cover", "")), 270, 125)
+            if cover:
+                self.home_cover.setPixmap(cover)
+                self.home_cover.setText("")
+            else:
+                self.home_cover.setPixmap(QPixmap())
+                self.home_cover.setText("CHRONICLE")
+            self.home_play_button.setEnabled(True)
+            self.home_recent_note.setText(f"{len(self.games)} игр в коллекции")
+        else:
+            self.home_feature_title.setText("Добавь первую игру")
+            self.home_cover.setPixmap(QPixmap())
+            self.home_cover.setText("CHRONICLE")
+            self.home_play_button.setEnabled(False)
+            self.home_recent_note.setText("Начни собирать коллекцию")
+
+        recent = sorted(
+            self.games,
+            key=lambda g: int(g.get("last_played_at", 0) or g.get("added_at", 0) or 0),
+            reverse=True
+        )[:6]
+        if not recent:
+            empty = QLabel("Пока здесь пусто. Нажми «Добавить игру», чтобы создать свою библиотеку.")
+            empty.setObjectName("Muted")
+            empty.setWordWrap(True)
+            empty.setAlignment(Qt.AlignCenter)
+            empty.setMinimumHeight(150)
+            self.home_cards_grid.addWidget(empty, 0, 0, 1, 3)
+        else:
+            for index, game in enumerate(recent):
+                card = GameCard(game, self.launch_game, self.show_game_details, self.toggle_favorite)
+                self.home_cards_grid.addWidget(card, index // 3, index % 3)
 
     def refresh_stats(self):
         total = sum(int(g.get("play_seconds", 0) or 0) for g in self.games)
         favorites = sum(1 for g in self.games if g.get("favorite", False))
+        launches = sum(int(g.get("launch_count", 0) or 0) for g in self.games)
         self.stats_text.setText(playtime(total))
-        self.stats_details.setText(f"Игр в библиотеке: {len(self.games)}\nВ избранном: {favorites}")
+        self.stats_games_value.setText(str(len(self.games)))
+        self.stats_launches_value.setText(str(launches))
+        self.stats_details.setText(f"В избранном: {favorites}  ·  Среднее время на игру: {playtime(total // len(self.games)) if self.games else '0 мин'}")
+        self.stats_top_games.clear()
+        ranking = sorted(self.games, key=lambda g: int(g.get("play_seconds", 0) or 0), reverse=True)[:8]
+        if not ranking:
+            self.stats_top_games.addItem("Статистика появится после добавления игр.")
+        else:
+            for index, game in enumerate(ranking, start=1):
+                self.stats_top_games.addItem(
+                    f"{index}.  {game.get('name', 'Unknown game')}   ·   {playtime(game.get('play_seconds', 0))}"
+                )
+
+    def launch_last_played(self):
+        if not self.games:
+            return
+        played = [g for g in self.games if int(g.get("last_played_at", 0) or 0) > 0]
+        candidates = played or self.games
+        game = max(
+            candidates,
+            key=lambda g: int(g.get("last_played_at", 0) or g.get("added_at", 0) or 0)
+        )
+        self.launch_game(game)
 
     def add_game(self):
         path, _ = QFileDialog.getOpenFileName(self, "Выбери исполняемый файл игры", "", "Программы (*.exe)")
@@ -548,6 +761,11 @@ class ChronicleWindow(QMainWindow):
         try:
             process = subprocess.Popen([executable], cwd=str(Path(executable).parent))
             self.current_processes[executable] = (process, time.time())
+            game["last_played_at"] = int(time.time())
+            game["launch_count"] = int(game.get("launch_count", 0) or 0) + 1
+            save_library(self.games)
+            self.refresh_home()
+            self.refresh_stats()
         except OSError as error:
             QMessageBox.critical(self, APP_NAME, f"Не удалось запустить игру:\n{error}")
 
