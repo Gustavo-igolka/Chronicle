@@ -4,7 +4,7 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.8
+## Current status — Chronicle 0.9 (account foundation)
 
 Chronicle 0.8 improves automatic artwork discovery and keeps the Chronicle 0.7 game icons:
 
@@ -13,6 +13,20 @@ Chronicle 0.8 improves automatic artwork discovery and keeps the Chronicle 0.7 g
 - Existing custom covers are preserved and are never overwritten by automatic artwork.
 - For EXE-based games, Chronicle displays the executable's Windows file icon on its library cards when Windows provides one.
 - Images are validated from their actual image data before being saved. Failed or unavailable artwork downloads leave the existing placeholder in place; users can still choose a cover manually.
+
+
+Chronicle 0.9 introduces an optional online account connected to the RKC Studio Chronicle Backend (Supabase):
+
+- Local guest mode remains the default. No account or internet connection is required for the game library, direct game launching, local playtime tracking, backups, or Steam integration.
+- Users can register and sign in with email and password.
+- If email confirmation is enabled in Supabase Auth, registration asks the user to confirm the email before signing in.
+- A Chronicle profile stores a unique username, display name, bio, and status text.
+- The account session is restored on startup. The refresh token is protected with Windows DPAPI for the current Windows user; the password is never stored by Chronicle.
+- The app uses only the project's public publishable API key. It never contains a Supabase service-role or secret key.
+- Signing out returns to local guest mode and does not delete the local library or play history.
+- Account and profile operations require an internet connection; the rest of the launcher remains usable offline.
+
+The current account foundation does not yet include friend requests, direct messages, online presence, or cloud synchronization of game libraries.
 
 Chronicle 0.6 Steam library import remains available:
 
@@ -82,10 +96,11 @@ Unsigned applications can still trigger antivirus heuristics; the current build 
 
 ## Planned development
 
-1. Improved recovery of interrupted game sessions.
-2. Steam playtime synchronization, if a reliable local or authenticated source is available.
-3. Themes, localization, and further interface customization.
-4. Release packaging and clean-machine testing.
+1. Friend requests, blocking, and friend lists.
+2. Direct messages with realtime delivery.
+3. Online presence and notifications.
+4. Optional cloud sync for selected Chronicle profile and game metadata.
+5. Improved recovery of interrupted game sessions, Steam playtime synchronization, themes, and localization.
 
 ## Credits
 
