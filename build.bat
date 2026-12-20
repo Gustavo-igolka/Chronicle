@@ -38,12 +38,17 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 
 echo.
-echo [3/4] Building Chronicle (onedir, no UPX)...
+echo [3/5] Checking Python source files...
+".venv\Scripts\python.exe" -m compileall -q app.py chronicle_backend.py
+if errorlevel 1 goto failed
+
+echo.
+echo [4/5] Building Chronicle (onedir, no UPX)...
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --noupx --name Chronicle --distpath dist --workpath build app.py
 if errorlevel 1 goto failed
 
 echo.
-echo [4/4] Build completed.
+echo [5/5] Build completed.
 echo.
 echo Your application is here:
 echo %CD%\dist\Chronicle\Chronicle.exe
