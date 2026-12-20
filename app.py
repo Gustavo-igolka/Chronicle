@@ -1048,6 +1048,9 @@ class ChronicleWindow(QMainWindow):
             )
 
     def finish_close_after_backend_restore(self, *_args):
+        worker = self.backend_restore_worker
+        if worker is not None and worker.isRunning():
+            worker.wait()
         self.setEnabled(True)
         self.close()
 
