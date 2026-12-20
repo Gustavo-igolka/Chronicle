@@ -4,9 +4,18 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.5
+## Current status — Chronicle 0.6
 
-Chronicle 0.5 adds user-controlled game discovery:
+Chronicle 0.6 adds Steam library import:
+
+- Finds Steam installations in common Windows locations and reads their `libraryfolders.vdf` files.
+- Discovers installed games from Steam `appmanifest_*.acf` manifests across configured Steam libraries.
+- Lets the user review and select games before adding them to Chronicle.
+- Stores each game's Steam AppID and launches it through `steam://rungameid/APPID`.
+- Keeps the existing EXE discovery and direct EXE launch workflow available.
+- Steam-launched sessions are recorded in launch history, but Chronicle does not yet measure their playtime because Steam owns the actual game process.
+
+Chronicle 0.5 user-controlled EXE discovery remains available:
 
 - Scans `D:\\` by default when that drive exists.
 - Allows adding specific folders from `C:\\` or other drives; the system drive is never scanned automatically.
