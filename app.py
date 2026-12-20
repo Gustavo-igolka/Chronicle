@@ -937,6 +937,7 @@ class ChronicleWindow(QMainWindow):
         self.games = load_library()
         self.backend = ChronicleBackend()
         self.backend_restore_worker = None
+        self._closing_after_backend_restore = False
         self.current_processes: dict[str, tuple[subprocess.Popen, float, str]] = {}
         self.history = self.load_history()
         self.settings = self.load_settings()
@@ -1032,17 +1033,23 @@ class ChronicleWindow(QMainWindow):
         self.show_page(0, "Главная")
 
     def start_backend_session_restore(self):
+        self.account_button.setEnabled(False)
         self.backend_restore_worker = BackendTask(self.backend.restore_session, self)
         self.backend_restore_worker.completed.connect(self.on_backend_session_restored)
         self.backend_restore_worker.start()
 
     def on_backend_session_restored(self, ok: bool, result: object):
+        self.account_button.setEnabled(True)
         if ok and result:
             self.refresh_account_button()
         elif not ok:
             self.account_button.setToolTip(
                 "Не удалось восстановить онлайн-сессию. Локальный гостевой режим доступен."
             )
+
+    def finish_close_after_backend_restore(self, *_args):
+        self.setEnabled(True)
+        self.close()
 
     def refresh_account_button(self):
         if self.backend.is_authenticated:
@@ -1813,7 +1820,12 @@ class ChronicleWindow(QMainWindow):
     def closeEvent(self, event):
         auth_worker = getattr(self, "backend_restore_worker", None)
         if auth_worker is not None and auth_worker.isRunning():
-            auth_worker.wait(13000)
+            if not self._closing_after_backend_restore:
+                self._closing_after_backend_restore = True
+                self.setEnabled(False)
+                auth_worker.completed.connect(self.finish_close_after_backend_restore)
+            event.ignore()
+            return
         worker = getattr(self, "artwork_worker", None)
         if worker is not None and worker.isRunning():
             worker.requestInterruption()
