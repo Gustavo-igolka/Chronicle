@@ -10,13 +10,15 @@ import sys
 import time
 import uuid
 import zipfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QFileInfo
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QListWidgetItem,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QStackedWidget,
     QTextEdit, QVBoxLayout, QWidget,
@@ -77,6 +79,50 @@ def load_cover(path: str, width: int, height: int) -> QPixmap | None:
     if pixmap.isNull():
         return None
     return pixmap.scaled(width, height, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+
+
+class GameArtworkWorker(QThread):
+    cover_ready = Signal(str, str)
+
+    def __init__(self, games: list[dict[str, Any]], parent=None):
+        super().__init__(parent)
+        self.games = [
+            (str(game.get("steam_appid", "")).strip(), str(game.get("name", "game")))
+            for game in games
+            if str(game.get("steam_appid", "")).strip().isdigit()
+            and not (game.get("cover") and Path(str(game.get("cover"))).is_file())
+        ]
+
+    def run(self):
+        COVERS_DIR.mkdir(parents=True, exist_ok=True)
+        for app_id, _name in self.games:
+            destination = COVERS_DIR / f"steam_{app_id}.jpg"
+            if destination.is_file():
+                self.cover_ready.emit(app_id, str(destination))
+                continue
+            urls = (
+                f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/library_600x900.jpg",
+                f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
+            )
+            for url in urls:
+                try:
+                    request = urllib.request.Request(
+                        url, headers={"User-Agent": "Chronicle/0.7 (RKC Studio)"}
+                    )
+                    with urllib.request.urlopen(request, timeout=3) as response:
+                        data = response.read(8 * 1024 * 1024 + 1)
+                    if len(data) > 8 * 1024 * 1024 or not data.startswith((b"\\xff\\xd8", b"\\x89PNG", b"RIFF")):
+                        continue
+                    temp = destination.with_suffix(".jpg.tmp")
+                    temp.write_bytes(data)
+                    if QPixmap(str(temp)).isNull():
+                        temp.unlink(missing_ok=True)
+                        continue
+                    temp.replace(destination)
+                    self.cover_ready.emit(app_id, str(destination))
+                    break
+                except (OSError, urllib.error.URLError, TimeoutError):
+                    continue
 
 
 class GameEditDialog(QDialog):
@@ -245,6 +291,13 @@ class GameCard(QFrame):
             cover.setText("CHRONICLE")
         layout.addWidget(cover)
         title_row = QHBoxLayout()
+        icon_label = QLabel()
+        icon_label.setFixedSize(32, 32)
+        executable = str(game.get("executable", "") or "")
+        if executable and Path(executable).is_file():
+            file_icon = QFileIconProvider().icon(QFileInfo(executable))
+            icon_label.setPixmap(file_icon.pixmap(28, 28))
+        title_row.addWidget(icon_label)
         title = QLabel(str(game.get("name", "Unknown game")))
         title.setObjectName("CardTitle")
         title.setWordWrap(True)
@@ -621,6 +674,7 @@ class ChronicleWindow(QMainWindow):
         self.setMinimumSize(980, 650)
         self.build_ui()
         self.refresh_library()
+        self.start_artwork_downloads()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.collect_finished_sessions)
         self.timer.start(1500)
@@ -1254,6 +1308,30 @@ class ChronicleWindow(QMainWindow):
         self.refresh_library()
         QMessageBox.information(self, APP_NAME, f"Добавлено игр: {added}.")
 
+    def start_artwork_downloads(self):
+        worker = getattr(self, "artwork_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        pending = [
+            game for game in self.games
+            if str(game.get("steam_appid", "")).strip().isdigit()
+            and not (game.get("cover") and Path(str(game.get("cover"))).is_file())
+        ]
+        if not pending:
+            return
+        self.artwork_worker = GameArtworkWorker(pending, self)
+        self.artwork_worker.cover_ready.connect(self.on_artwork_ready)
+        self.artwork_worker.start()
+
+    def on_artwork_ready(self, app_id: str, cover_path: str):
+        for game in self.games:
+            if str(game.get("steam_appid", "")) == app_id:
+                if not game.get("cover") or not Path(str(game.get("cover"))).is_file():
+                    game["cover"] = cover_path
+                    save_library(self.games)
+                    self.refresh_library()
+                break
+
     def discover_steam_games(self):
         try:
             discovered = discover_steam_games()
@@ -1288,7 +1366,8 @@ class ChronicleWindow(QMainWindow):
         if added:
             save_library(self.games)
             self.refresh_library()
-        QMessageBox.information(self, APP_NAME, f"Добавлено игр Steam: {added}.")
+            self.start_artwork_downloads()
+        QMessageBox.information(self, APP_NAME, f"Добавлено игр Steam: {added}. Обложки будут загружаться в фоне.")
 
     def add_game(self):
         path, _ = QFileDialog.getOpenFileName(self, "Выбери исполняемый файл игры", "", "Программы (*.exe)")
@@ -1428,6 +1507,9 @@ class ChronicleWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Не удалось запустить игру:\n{error}")
 
     def closeEvent(self, event):
+        worker = getattr(self, "artwork_worker", None)
+        if worker is not None and worker.isRunning():
+            worker.wait(3500)
         for executable, (process, started, session_id) in list(self.current_processes.items()):
             for entry in self.history:
                 if entry.get("id") == session_id:
