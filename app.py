@@ -616,6 +616,7 @@ class ChronicleWindow(QMainWindow):
                 card = GameCard(game, self.launch_game, self.show_game_details, self.toggle_favorite)
                 self.cards_grid.addWidget(card, i // 3, i % 3)
         self.refresh_home()
+        self.refresh_stats()
 
     def refresh_home(self):
         if not hasattr(self, "home_cards_grid"):
