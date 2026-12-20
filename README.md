@@ -6,14 +6,14 @@
 
 ## Current status
 
-The first prototype is in place. It currently supports:
+The first working prototype is in place. It currently supports:
 
 - A dark desktop interface with Home, Library, and Statistics sections.
 - Manually adding Windows games by selecting an `.exe` file.
 - Launching a game using its executable and parent folder as the working directory.
 - A local JSON library stored in `%APPDATA%\\Chronicle\\library.json`.
 - Basic session-time tracking, recorded when a launched process exits.
-- An initial scan routine for common game locations (to be exposed in the UI and refined).
+- An initial scan routine for common game locations (not yet exposed in the UI).
 
 The library stores paths and metadata only. Chronicle does not move, copy, or delete game files.
 
@@ -23,19 +23,29 @@ Requires Python 3.10+ and Windows.
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 pip install -r requirements.txt
 python app.py
 ```
 
-## Build a Windows executable
+## Build a Windows application
 
-```powershell
-pip install pyinstaller
-pyinstaller --noconfirm --windowed --name Chronicle app.py
+The easiest way is to double-click **`build.bat`** in the project folder. It installs PyInstaller if needed and builds Chronicle.
+
+When the script finishes, the executable will be here:
+
+```text
+dist\\Chronicle\\Chronicle.exe
 ```
 
-The packaged application will be placed in `dist/Chronicle/`.
+You can pin this executable to Start or create a desktop shortcut. Python is still required to build the application, but it is not required on a computer that only runs the packaged build.
+
+You can also build manually:
+
+```powershell
+py -m pip install pyinstaller
+py -m PyInstaller --noconfirm --clean --windowed --name Chronicle app.py
+```
 
 ## Project direction
 
@@ -46,7 +56,7 @@ Planned development:
 3. Add per-game launch options, arguments, and custom working directories.
 4. Improve session tracking and add launch history.
 5. Add settings, themes, localization, and backup/restore.
-6. Package and test the Windows release.
+6. Package and test the Windows release, including a clean-machine test.
 
 ## Credits
 
