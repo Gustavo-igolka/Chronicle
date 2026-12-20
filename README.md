@@ -4,16 +4,24 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.6
+## Current status — Chronicle 0.7
 
-Chronicle 0.6 adds Steam library import:
+Chronicle 0.7 adds automatic artwork and game icons:
+
+- Steam games without a custom cover download their library artwork in the background from Steam's public CDN, with the header image as a fallback.
+- Artwork downloads do not block the interface; downloaded images are stored in Chronicle's own covers folder.
+- Existing custom covers are preserved and are never overwritten by automatic artwork.
+- For EXE-based games, Chronicle displays the executable's Windows file icon on its library cards when Windows provides one.
+- Failed or unavailable artwork downloads leave the existing placeholder in place; users can still choose a cover manually.
+
+Chronicle 0.6 Steam library import remains available:
 
 - Finds Steam installations in common Windows locations and reads their `libraryfolders.vdf` files.
 - Discovers installed games from Steam `appmanifest_*.acf` manifests across configured Steam libraries.
 - Lets the user review and select games before adding them to Chronicle.
 - Stores each game's Steam AppID and launches it through `steam://rungameid/APPID`.
 - Keeps the existing EXE discovery and direct EXE launch workflow available.
-- Steam-launched sessions are recorded in launch history, but Chronicle does not yet measure their playtime because Steam owns the actual game process.
+- Steam-launched sessions are recorded in launch history, but Chronicle does not yet synchronize authoritative playtime from Steam.
 
 Chronicle 0.5 user-controlled EXE discovery remains available:
 
@@ -75,7 +83,7 @@ Unsigned applications can still trigger antivirus heuristics; the current build 
 ## Planned development
 
 1. Improved recovery of interrupted game sessions.
-2. Better game metadata and icon detection.
+2. Steam playtime synchronization, if a reliable local or authenticated source is available.
 3. Themes, localization, and further interface customization.
 4. Release packaging and clean-machine testing.
 
