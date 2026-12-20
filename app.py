@@ -1091,15 +1091,15 @@ class FriendsDialog(QDialog):
         footer = QHBoxLayout()
         self.refresh_button = QPushButton("Обновить")
         self.refresh_button.setObjectName("SecondaryButton")
-        close_button = QPushButton("Закрыть")
-        close_button.setObjectName("SecondaryButton")
+        self.close_button = QPushButton("Закрыть")
+        self.close_button.setObjectName("SecondaryButton")
         footer.addWidget(self.refresh_button)
         footer.addStretch()
-        footer.addWidget(close_button)
+        footer.addWidget(self.close_button)
         layout.addLayout(footer)
 
         self.refresh_button.clicked.connect(self.refresh)
-        close_button.clicked.connect(self.accept)
+        self.close_button.clicked.connect(self.accept)
         self.search_button.clicked.connect(self.search_users)
         self.search_input.returnPressed.connect(self.search_users)
         self.add_button.clicked.connect(self.add_selected_user)
@@ -1129,6 +1129,7 @@ class FriendsDialog(QDialog):
     def _set_busy(self, busy, message=""):
         self.tabs.setEnabled(not busy)
         self.refresh_button.setEnabled(not busy)
+        self.close_button.setEnabled(not busy)
         if message:
             self.status.setText(message)
 
@@ -1184,7 +1185,7 @@ class FriendsDialog(QDialog):
         user_id = str(profile.get("id") or "")
         self._run(
             lambda: self.backend.send_friend_request(user_id),
-            lambda _result: self.refresh(),
+            lambda _result: QTimer.singleShot(50, self.refresh),
             "Отправляем заявку…",
         )
 
@@ -1194,11 +1195,7 @@ class FriendsDialog(QDialog):
             QMessageBox.information(self, "Заявки", "Выбери входящую заявку.")
             return
         profile = item.data(Qt.UserRole) or {}
-        match = next((r for r in self.social_data.get("incoming", [])
-                      if r.get("id") == profile.get("id")), None)
-        relation = next((r for r in self._raw_relations
-                         if r.get("requester_id") == profile.get("id")), None) if hasattr(self, "_raw_relations") else None
-        friendship_id = str(profile.get("friendship_id") or (relation or {}).get("id") or "")
+        friendship_id = str(profile.get("friendship_id") or "")
         if not friendship_id:
             self.refresh()
             return
@@ -1251,6 +1248,12 @@ class FriendsDialog(QDialog):
             if friendship_id:
                 self.backend.remove_friend(friendship_id)
         self._run(action, lambda _result: self.refresh(), "Блокируем пользователя…")
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def unblock_selected_user(self):
         item = self.blocked_list.currentItem()
