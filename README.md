@@ -33,7 +33,9 @@ python app.py
 
 ## Build a Windows application
 
-Double-click **`build.bat`** in the project folder. It installs PyInstaller if needed and builds Chronicle.
+Double-click **`build.bat`** in the project folder. It creates an isolated `.venv` build environment, installs the project dependencies, and builds Chronicle.
+
+The build uses PyInstaller's `onedir` mode and disables UPX compression. This avoids UPX packing and keeps build dependencies separate from your global Python installation. It does **not** guarantee that every antivirus will accept an unsigned executable; false positives can still happen.
 
 The executable will be here:
 
