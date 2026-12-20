@@ -15,7 +15,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
     QTextEdit, QVBoxLayout, QWidget,
@@ -261,6 +261,196 @@ class GameCard(QFrame):
         layout.addLayout(actions)
 
 
+
+class GameDiscoveryDialog(QDialog):
+    SKIP_DIRS = {
+        "$recycle.bin", "system volume information", "windows", "program files",
+        "program files (x86)", "programdata", "appdata", "temp", "tmp",
+        "node_modules", ".git", "__pycache__", "cache", "caches",
+        "crashdumps", "recycle.bin"
+    }
+    SKIP_EXE_NAMES = {
+        "unins000.exe", "uninstall.exe", "uninstaller.exe", "setup.exe",
+        "install.exe", "vc_redist.x64.exe", "vc_redist.x86.exe",
+        "dxsetup.exe", "crashreporter.exe", "reporter.exe"
+    }
+
+    def __init__(self, existing_paths: set[str], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Поиск игр — Chronicle")
+        self.setMinimumSize(720, 560)
+        self.existing_paths = {str(Path(p).resolve()).casefold() for p in existing_paths if p}
+        self.roots = []
+        self.found_paths = []
+        layout = QVBoxLayout(self)
+
+        title = QLabel("Обнаружение игр")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        note = QLabel(
+            "По умолчанию Chronicle ищет игры на D:. Добавляй отдельные папки с C: "
+            "или других дисков вручную. Системные каталоги пропускаются. "
+            "Найденные EXE не добавляются автоматически — сначала проверь список."
+        )
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        roots_row = QHBoxLayout()
+        roots_row.addWidget(QLabel("Папки для поиска:"))
+        roots_row.addStretch()
+        add_root = QPushButton("Добавить папку…")
+        remove_root = QPushButton("Убрать выбранную")
+        remove_root.setObjectName("SecondaryButton")
+        roots_row.addWidget(add_root)
+        roots_row.addWidget(remove_root)
+        layout.addLayout(roots_row)
+        self.roots_list = QListWidget()
+        self.roots_list.setMaximumHeight(105)
+        layout.addWidget(self.roots_list)
+        add_root.clicked.connect(self.add_root)
+        remove_root.clicked.connect(self.remove_root)
+
+        scan_row = QHBoxLayout()
+        self.scan_button = QPushButton("⌕  Сканировать")
+        self.scan_status = QLabel("Готов к поиску.")
+        self.scan_status.setObjectName("Muted")
+        scan_row.addWidget(self.scan_button)
+        scan_row.addWidget(self.scan_status, 1)
+        layout.addLayout(scan_row)
+        self.results = QListWidget()
+        layout.addWidget(self.results, 1)
+        self.scan_button.clicked.connect(self.scan)
+
+        buttons = QHBoxLayout()
+        select_all = QPushButton("Выбрать все")
+        select_none = QPushButton("Снять выбор")
+        select_all.setObjectName("SecondaryButton")
+        select_none.setObjectName("SecondaryButton")
+        cancel = QPushButton("Закрыть")
+        add_selected = QPushButton("Добавить выбранные")
+        buttons.addWidget(select_all)
+        buttons.addWidget(select_none)
+        buttons.addStretch()
+        buttons.addWidget(cancel)
+        buttons.addWidget(add_selected)
+        layout.addLayout(buttons)
+        select_all.clicked.connect(lambda: self.set_all_checked(True))
+        select_none.clicked.connect(lambda: self.set_all_checked(False))
+        cancel.clicked.connect(self.reject)
+        add_selected.clicked.connect(self.accept_selected)
+
+        default_root = Path("D:/")
+        if default_root.is_dir():
+            self.add_root_path(default_root)
+
+    def add_root_path(self, path: Path):
+        try:
+            resolved = path.expanduser().resolve()
+        except OSError:
+            return
+        if not resolved.is_dir():
+            return
+        key = str(resolved).casefold()
+        if any(str(root).casefold() == key for root in self.roots):
+            return
+        self.roots.append(resolved)
+        self.roots_list.addItem(str(resolved))
+
+    def add_root(self):
+        path = QFileDialog.getExistingDirectory(self, "Выбери папку для поиска игр", "C:\\\\")
+        if path:
+            self.add_root_path(Path(path))
+
+    def remove_root(self):
+        row = self.roots_list.currentRow()
+        if row >= 0:
+            self.roots_list.takeItem(row)
+            del self.roots[row]
+
+    def scan(self):
+        if not self.roots:
+            QMessageBox.information(self, APP_NAME, "Сначала добавь папку для поиска.")
+            return
+        self.scan_button.setEnabled(False)
+        self.results.clear()
+        self.found_paths = []
+        scanned = 0
+        skipped = 0
+        candidates = []
+        self.scan_status.setText("Идёт поиск…")
+        QApplication.processEvents()
+        try:
+            for root in self.roots:
+                for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+                    dirs[:] = [
+                        name for name in dirs
+                        if name.casefold() not in self.SKIP_DIRS
+                        and not name.startswith(".")
+                    ]
+                    scanned += 1
+                    if scanned % 100 == 0:
+                        self.scan_status.setText(f"Проверено папок: {scanned:,} · найдено EXE: {len(candidates)}")
+                        QApplication.processEvents()
+                    for filename in files:
+                        if not filename.lower().endswith(".exe"):
+                            continue
+                        if filename.casefold() in self.SKIP_EXE_NAMES:
+                            skipped += 1
+                            continue
+                        full_path = Path(current) / filename
+                        try:
+                            if full_path.stat().st_size < 256 * 1024:
+                                skipped += 1
+                                continue
+                            resolved = str(full_path.resolve())
+                        except OSError:
+                            skipped += 1
+                            continue
+                        if resolved.casefold() in self.existing_paths:
+                            skipped += 1
+                            continue
+                        candidates.append(resolved)
+                        if len(candidates) >= 500:
+                            break
+                    if len(candidates) >= 500:
+                        break
+                if len(candidates) >= 500:
+                    break
+        except (OSError, PermissionError) as error:
+            self.scan_status.setText(f"Поиск прерван: {error}")
+        finally:
+            self.scan_button.setEnabled(True)
+
+        self.found_paths = sorted(set(candidates), key=lambda value: value.casefold())
+        for path in self.found_paths:
+            item = QListWidgetItem(f"{Path(path).parent.name}  —  {Path(path).name}\\n{path}")
+            item.setData(Qt.UserRole, path)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            self.results.addItem(item)
+        suffix = " (показаны первые 500)" if len(candidates) >= 500 else ""
+        self.scan_status.setText(
+            f"Найдено: {len(self.found_paths)} · пропущено: {skipped} · проверено папок: {scanned}{suffix}"
+        )
+        if not self.found_paths:
+            self.scan_status.setText("Подходящие EXE не найдены. Можно добавить папку на C: или выбрать её вручную.")
+
+    def set_all_checked(self, checked: bool):
+        state = Qt.Checked if checked else Qt.Unchecked
+        for index in range(self.results.count()):
+            self.results.item(index).setCheckState(state)
+
+    def accept_selected(self):
+        selected = [
+            self.results.item(index).data(Qt.UserRole)
+            for index in range(self.results.count())
+            if self.results.item(index).checkState() == Qt.Checked
+        ]
+        self.selected_paths = selected
+        self.accept()
+
+
 class ChronicleWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -308,7 +498,10 @@ class ChronicleWindow(QMainWindow):
         settings_button.setObjectName("NavButton")
         settings_button.clicked.connect(self.show_settings)
         side.addWidget(settings_button)
-        add = QPushButton("+   Добавить игру")
+        discover = QPushButton("⌕   Найти игры")
+        discover.clicked.connect(self.discover_games)
+        side.addWidget(discover)
+        add = QPushButton("+   Добавить вручную")
         add.clicked.connect(self.add_game)
         side.addWidget(add)
 
@@ -886,15 +1079,30 @@ class ChronicleWindow(QMainWindow):
         )
         self.launch_game(game)
 
+    def discover_games(self):
+        existing = {str(game.get("executable", "")) for game in self.games}
+        dialog = GameDiscoveryDialog(existing, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        added = 0
+        for path in getattr(dialog, "selected_paths", []):
+            before = len(self.games)
+            self.register_game(path, show_duplicate_message=False)
+            if len(self.games) > before:
+                added += 1
+        self.refresh_library()
+        QMessageBox.information(self, APP_NAME, f"Добавлено игр: {added}.")
+
     def add_game(self):
         path, _ = QFileDialog.getOpenFileName(self, "Выбери исполняемый файл игры", "", "Программы (*.exe)")
         if path:
             self.register_game(path)
 
-    def register_game(self, path):
+    def register_game(self, path, show_duplicate_message=True):
         executable = str(Path(path).resolve())
         if any(str(g.get("executable", "")).casefold() == executable.casefold() for g in self.games):
-            QMessageBox.information(self, APP_NAME, "Эта игра уже есть в библиотеке.")
+            if show_duplicate_message:
+                QMessageBox.information(self, APP_NAME, "Эта игра уже есть в библиотеке.")
             return
         self.games.append({"name": Path(executable).parent.name or Path(executable).stem,
                            "executable": executable, "play_seconds": 0, "added_at": int(time.time()),
