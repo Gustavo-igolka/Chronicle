@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QFileInfo
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -96,6 +96,8 @@ class GameArtworkWorker(QThread):
     def run(self):
         COVERS_DIR.mkdir(parents=True, exist_ok=True)
         for app_id, _name in self.games:
+            if self.isInterruptionRequested():
+                break
             destination = COVERS_DIR / f"steam_{app_id}.jpg"
             if destination.is_file():
                 self.cover_ready.emit(app_id, str(destination))
@@ -105,6 +107,8 @@ class GameArtworkWorker(QThread):
                 f"https://cdn.akamai.steamstatic.com/steam/apps/{app_id}/header.jpg",
             )
             for url in urls:
+                if self.isInterruptionRequested():
+                    break
                 try:
                     request = urllib.request.Request(
                         url, headers={"User-Agent": "Chronicle/0.7 (RKC Studio)"}
@@ -115,7 +119,7 @@ class GameArtworkWorker(QThread):
                         continue
                     temp = destination.with_suffix(".jpg.tmp")
                     temp.write_bytes(data)
-                    if QPixmap(str(temp)).isNull():
+                    if QImage(str(temp)).isNull():
                         temp.unlink(missing_ok=True)
                         continue
                     temp.replace(destination)
@@ -1509,6 +1513,7 @@ class ChronicleWindow(QMainWindow):
     def closeEvent(self, event):
         worker = getattr(self, "artwork_worker", None)
         if worker is not None and worker.isRunning():
+            worker.requestInterruption()
             worker.wait(3500)
         for executable, (process, started, session_id) in list(self.current_processes.items()):
             for entry in self.history:
