@@ -770,6 +770,8 @@ class AccountDialog(QDialog):
         actions = QHBoxLayout()
         self.login_button = QPushButton("Войти")
         self.signup_button = QPushButton("Создать аккаунт")
+        self.reset_button = QPushButton("Забыли пароль?")
+        self.reset_button.setObjectName("SecondaryButton")
         self.save_button = QPushButton("Сохранить профиль")
         self.logout_button = QPushButton("Выйти")
         self.logout_button.setObjectName("SecondaryButton")
@@ -777,6 +779,7 @@ class AccountDialog(QDialog):
         self.close_button.setObjectName("SecondaryButton")
         actions.addWidget(self.login_button)
         actions.addWidget(self.signup_button)
+        actions.addWidget(self.reset_button)
         actions.addWidget(self.save_button)
         actions.addWidget(self.logout_button)
         actions.addStretch()
@@ -785,6 +788,7 @@ class AccountDialog(QDialog):
 
         self.login_button.clicked.connect(self.sign_in)
         self.signup_button.clicked.connect(self.sign_up)
+        self.reset_button.clicked.connect(self.request_password_reset)
         self.save_button.clicked.connect(self.save_profile)
         self.logout_button.clicked.connect(self.sign_out)
         self.close_button.clicked.connect(self.accept)
@@ -812,17 +816,18 @@ class AccountDialog(QDialog):
             self.status_text_label.setVisible(authenticated)
         self.login_button.setVisible(not authenticated)
         self.signup_button.setVisible(not authenticated)
+        self.reset_button.setVisible(not authenticated)
         self.save_button.setVisible(authenticated)
         self.logout_button.setVisible(authenticated)
         if authenticated:
             self.status.setText(
                 f"Выполнен вход: {self.backend.email or 'аккаунт Chronicle'}. "
-                "Локальная библиотека продолжает работать независимо от аккаунта."
+                "Профиль Chronicle уже доступен; друзья, чат и синхронизация библиотеки пока в разработке."
             )
         else:
             self.status.setText(
                 "Гостевой режим активен. Вход необязателен: игры, библиотека и статистика "
-                "работают локально."
+                "работают локально. Аккаунт сейчас нужен для профиля Chronicle и будущих социальных функций."
             )
 
     def _start(self, operation, on_success):
@@ -835,7 +840,7 @@ class AccountDialog(QDialog):
 
     def _set_busy(self, busy: bool):
         for button in (
-            self.login_button, self.signup_button, self.save_button,
+            self.login_button, self.signup_button, self.reset_button, self.save_button,
             self.logout_button, self.close_button,
         ):
             button.setEnabled(not busy)
@@ -844,7 +849,15 @@ class AccountDialog(QDialog):
     def _finish_task(self, ok: bool, result: object, on_success):
         self._set_busy(False)
         if not ok:
-            QMessageBox.warning(self, "Chronicle Backend", str(result))
+            error_text = str(result)
+            if "already registered" in error_text.lower() or "already been registered" in error_text.lower():
+                QMessageBox.information(
+                    self, "Аккаунт уже существует",
+                    "Эта почта уже зарегистрирована. Не нужно создавать аккаунт заново. "
+                    "Нажми «Забыли пароль?», чтобы получить письмо и задать новый пароль."
+                )
+            else:
+                QMessageBox.warning(self, "Chronicle Backend", error_text)
             self._show_account_state()
             return
         on_success(result)
@@ -861,6 +874,29 @@ class AccountDialog(QDialog):
             self._show_account_state()
             QMessageBox.information(self, "Chronicle", "Вход выполнен. Сессия сохранена защищённо.")
         self._start(lambda: self.backend.sign_in(email, password), done)
+
+    def request_password_reset(self):
+        email = self.email.text().strip()
+        if not email:
+            QMessageBox.information(
+                self, "Восстановление пароля",
+                "Сначала введи электронную почту, на которую зарегистрирован аккаунт."
+            )
+            self.email.setFocus()
+            return
+
+        def done(_result):
+            QMessageBox.information(
+                self, "Проверь почту",
+                "Если аккаунт с таким адресом существует, Chronicle отправил письмо "
+                "со ссылкой для сброса пароля. Открой её, задай новый пароль и вернись "
+                "в приложение для входа. Если письма нет, проверь папку «Спам»."
+            )
+
+        self._start(
+            lambda: self.backend.request_password_reset(email),
+            done,
+        )
 
     def sign_up(self):
         email = self.email.text().strip()
