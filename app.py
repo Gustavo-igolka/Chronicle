@@ -321,6 +321,7 @@ class ChronicleWindow(QMainWindow):
         self.nav_library.clicked.connect(lambda: self.show_page(1, "Моя библиотека"))
         self.nav_stats.clicked.connect(lambda: self.show_page(2, "Статистика"))
         self.apply_styles()
+        self.show_page(0, "Главная")
 
     def build_library_page(self):
         page = QWidget()
