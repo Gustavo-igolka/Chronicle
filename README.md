@@ -4,15 +4,15 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.7
+## Current status — Chronicle 0.8
 
-Chronicle 0.7 adds automatic artwork and game icons:
+Chronicle 0.8 improves automatic artwork discovery and keeps the Chronicle 0.7 game icons:
 
-- Steam games without a custom cover download their library artwork in the background from Steam's public CDN, with the header image as a fallback.
+- Steam games without a custom cover first check Steam's local `appcache/librarycache` artwork, then try multiple current and legacy Steam CDN hosts and image variants in the background.
 - Artwork downloads do not block the interface; downloaded images are stored in Chronicle's own covers folder.
 - Existing custom covers are preserved and are never overwritten by automatic artwork.
 - For EXE-based games, Chronicle displays the executable's Windows file icon on its library cards when Windows provides one.
-- Failed or unavailable artwork downloads leave the existing placeholder in place; users can still choose a cover manually.
+- Images are validated from their actual image data before being saved. Failed or unavailable artwork downloads leave the existing placeholder in place; users can still choose a cover manually.
 
 Chronicle 0.6 Steam library import remains available:
 
