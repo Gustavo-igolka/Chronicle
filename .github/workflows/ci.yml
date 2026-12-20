@@ -32,6 +32,11 @@ jobs:
         shell: pwsh
         run: python -m compileall -q app.py chronicle_backend.py
 
+      - name: Verify Windows session encryption
+        shell: pwsh
+        run: |
+          python -c "from chronicle_backend import _dpapi_transform; value=b'chronicle-ci-session-check'; encrypted=_dpapi_transform(value); assert encrypted != value; assert _dpapi_transform(encrypted, decrypt=True) == value"
+
       - name: Build Chronicle
         shell: pwsh
         run: |
