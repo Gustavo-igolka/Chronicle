@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMainWindow, QMessageBox, QProgressDialog, QInputDialog, QPushButton, QScrollArea, QStackedWidget,
-    QTextEdit, QVBoxLayout, QWidget,
+    QTextEdit, QTabWidget, QVBoxLayout, QWidget,
 )
 
 APP_NAME = "Chronicle"
@@ -822,7 +822,7 @@ class AccountDialog(QDialog):
         if authenticated:
             self.status.setText(
                 f"Выполнен вход: {self.backend.email or 'аккаунт Chronicle'}. "
-                "Профиль Chronicle уже доступен; друзья, чат и синхронизация библиотеки пока в разработке."
+                "Профиль Chronicle и список друзей уже доступны. Личные сообщения и онлайн-статус появятся в следующих этапах 1.0."
             )
         else:
             self.status.setText(
@@ -1006,6 +1006,266 @@ class AccountDialog(QDialog):
         super().closeEvent(event)
 
 
+
+
+class FriendsDialog(QDialog):
+    def __init__(self, backend: ChronicleBackend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.worker = None
+        self.social_data = {"friends": [], "incoming": [], "outgoing": [], "blocked": []}
+        self.setWindowTitle("Друзья — Chronicle")
+        self.setMinimumSize(760, 590)
+        layout = QVBoxLayout(self)
+        title = QLabel("Социальная сеть Chronicle")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        self.status = QLabel("Загружаем список друзей…")
+        self.status.setObjectName("Muted")
+        layout.addWidget(self.status)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+
+        friends_page = QWidget()
+        friends_layout = QVBoxLayout(friends_page)
+        self.friends_list = QListWidget()
+        friends_layout.addWidget(self.friends_list, 1)
+        friend_actions = QHBoxLayout()
+        self.remove_button = QPushButton("Удалить из друзей")
+        self.remove_button.setObjectName("SecondaryButton")
+        self.block_friend_button = QPushButton("Заблокировать")
+        self.block_friend_button.setObjectName("SecondaryButton")
+        friend_actions.addWidget(self.remove_button)
+        friend_actions.addWidget(self.block_friend_button)
+        friend_actions.addStretch()
+        friends_layout.addLayout(friend_actions)
+        self.tabs.addTab(friends_page, "Друзья")
+
+        incoming_page = QWidget()
+        incoming_layout = QVBoxLayout(incoming_page)
+        self.incoming_list = QListWidget()
+        incoming_layout.addWidget(self.incoming_list, 1)
+        incoming_actions = QHBoxLayout()
+        self.accept_button = QPushButton("Принять")
+        self.reject_button = QPushButton("Отклонить")
+        self.reject_button.setObjectName("SecondaryButton")
+        incoming_actions.addWidget(self.accept_button)
+        incoming_actions.addWidget(self.reject_button)
+        incoming_actions.addStretch()
+        incoming_layout.addLayout(incoming_actions)
+        self.tabs.addTab(incoming_page, "Входящие")
+
+        outgoing_page = QWidget()
+        outgoing_layout = QVBoxLayout(outgoing_page)
+        self.outgoing_list = QListWidget()
+        outgoing_layout.addWidget(self.outgoing_list, 1)
+        self.cancel_request_button = QPushButton("Отменить заявку")
+        self.cancel_request_button.setObjectName("SecondaryButton")
+        outgoing_layout.addWidget(self.cancel_request_button, 0, Qt.AlignRight)
+        self.tabs.addTab(outgoing_page, "Исходящие")
+
+        search_page = QWidget()
+        search_layout = QVBoxLayout(search_page)
+        search_row = QHBoxLayout()
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Найти по никнейму…")
+        self.search_button = QPushButton("Найти")
+        search_row.addWidget(self.search_input, 1)
+        search_row.addWidget(self.search_button)
+        search_layout.addLayout(search_row)
+        self.search_results = QListWidget()
+        search_layout.addWidget(self.search_results, 1)
+        self.add_button = QPushButton("Отправить заявку")
+        search_layout.addWidget(self.add_button, 0, Qt.AlignRight)
+        self.tabs.addTab(search_page, "Поиск")
+
+        blocked_page = QWidget()
+        blocked_layout = QVBoxLayout(blocked_page)
+        self.blocked_list = QListWidget()
+        blocked_layout.addWidget(self.blocked_list, 1)
+        self.unblock_button = QPushButton("Разблокировать")
+        self.unblock_button.setObjectName("SecondaryButton")
+        blocked_layout.addWidget(self.unblock_button, 0, Qt.AlignRight)
+        self.tabs.addTab(blocked_page, "Заблокированные")
+
+        footer = QHBoxLayout()
+        self.refresh_button = QPushButton("Обновить")
+        self.refresh_button.setObjectName("SecondaryButton")
+        close_button = QPushButton("Закрыть")
+        close_button.setObjectName("SecondaryButton")
+        footer.addWidget(self.refresh_button)
+        footer.addStretch()
+        footer.addWidget(close_button)
+        layout.addLayout(footer)
+
+        self.refresh_button.clicked.connect(self.refresh)
+        close_button.clicked.connect(self.accept)
+        self.search_button.clicked.connect(self.search_users)
+        self.search_input.returnPressed.connect(self.search_users)
+        self.add_button.clicked.connect(self.add_selected_user)
+        self.accept_button.clicked.connect(lambda: self.respond_selected(True))
+        self.reject_button.clicked.connect(lambda: self.respond_selected(False))
+        self.remove_button.clicked.connect(self.remove_selected_friend)
+        self.cancel_request_button.clicked.connect(self.cancel_selected_request)
+        self.block_friend_button.clicked.connect(self.block_selected_friend)
+        self.unblock_button.clicked.connect(self.unblock_selected_user)
+        self.refresh()
+
+    @staticmethod
+    def _label(profile):
+        name = str(profile.get("display_name") or profile.get("username") or "Игрок")
+        username = str(profile.get("username") or "")
+        status = str(profile.get("status_text") or "")
+        line = f"{name}  ·  @{username}" if username else name
+        return f"{line} — {status}" if status else line
+
+    def _fill(self, widget, rows, with_friendship=False):
+        widget.clear()
+        for row in rows:
+            item = QListWidgetItem(self._label(row))
+            item.setData(Qt.UserRole, row)
+            widget.addItem(item)
+
+    def _set_busy(self, busy, message=""):
+        self.tabs.setEnabled(not busy)
+        self.refresh_button.setEnabled(not busy)
+        if message:
+            self.status.setText(message)
+
+    def _run(self, operation, on_success, message="Обращаемся к Chronicle Backend…"):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self._set_busy(True, message)
+        self.worker = BackendTask(operation, self)
+        self.worker.completed.connect(
+            lambda ok, result: self._finish(ok, result, on_success)
+        )
+        self.worker.start()
+
+    def _finish(self, ok, result, on_success):
+        self._set_busy(False)
+        if not ok:
+            self.status.setText("Не удалось выполнить действие.")
+            QMessageBox.warning(self, "Chronicle", str(result))
+            return
+        on_success(result)
+
+    def refresh(self):
+        self._run(self.backend.get_social_data, self._show_social, "Обновляем друзей и заявки…")
+
+    def _show_social(self, data):
+        self.social_data = data
+        self._fill(self.friends_list, data.get("friends", []))
+        self._fill(self.incoming_list, data.get("incoming", []))
+        self._fill(self.outgoing_list, data.get("outgoing", []))
+        self._fill(self.blocked_list, data.get("blocked", []))
+        self.status.setText(
+            f"Друзей: {len(data.get('friends', []))} · "
+            f"Входящих заявок: {len(data.get('incoming', []))} · "
+            f"Исходящих: {len(data.get('outgoing', []))}"
+        )
+
+    def search_users(self):
+        term = self.search_input.text().strip()
+        if not term:
+            QMessageBox.information(self, "Поиск", "Введи никнейм пользователя.")
+            return
+        def done(rows):
+            self._fill(self.search_results, rows)
+            self.status.setText(f"Найдено пользователей: {len(rows)}")
+        self._run(lambda: self.backend.search_users(term), done, "Ищем пользователей…")
+
+    def add_selected_user(self):
+        item = self.search_results.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Друзья", "Сначала выбери пользователя в результатах поиска.")
+            return
+        profile = item.data(Qt.UserRole) or {}
+        user_id = str(profile.get("id") or "")
+        self._run(
+            lambda: self.backend.send_friend_request(user_id),
+            lambda _result: self.refresh(),
+            "Отправляем заявку…",
+        )
+
+    def respond_selected(self, accept):
+        item = self.incoming_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Заявки", "Выбери входящую заявку.")
+            return
+        profile = item.data(Qt.UserRole) or {}
+        match = next((r for r in self.social_data.get("incoming", [])
+                      if r.get("id") == profile.get("id")), None)
+        relation = next((r for r in self._raw_relations
+                         if r.get("requester_id") == profile.get("id")), None) if hasattr(self, "_raw_relations") else None
+        friendship_id = str(profile.get("friendship_id") or (relation or {}).get("id") or "")
+        if not friendship_id:
+            self.refresh()
+            return
+        self._run(
+            lambda: self.backend.respond_friend_request(friendship_id, accept),
+            lambda _result: self.refresh(),
+            "Принимаем заявку…" if accept else "Отклоняем заявку…",
+        )
+
+    def remove_selected_friend(self):
+        item = self.friends_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Друзья", "Выбери друга.")
+            return
+        profile = item.data(Qt.UserRole) or {}
+        if QMessageBox.question(self, "Удалить друга", f"Удалить @{profile.get('username', '')} из друзей?") != QMessageBox.Yes:
+            return
+        friendship_id = str(profile.get("friendship_id") or "")
+        self._run(
+            lambda: self.backend.remove_friend(friendship_id),
+            lambda _result: self.refresh(),
+            "Удаляем из друзей…",
+        )
+
+    def cancel_selected_request(self):
+        item = self.outgoing_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Заявки", "Выбери исходящую заявку.")
+            return
+        profile = item.data(Qt.UserRole) or {}
+        friendship_id = str(profile.get("friendship_id") or "")
+        self._run(
+            lambda: self.backend.remove_friend(friendship_id),
+            lambda _result: self.refresh(),
+            "Отменяем заявку…",
+        )
+
+    def block_selected_friend(self):
+        item = self.friends_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Блокировка", "Выбери пользователя.")
+            return
+        profile = item.data(Qt.UserRole) or {}
+        user_id = str(profile.get("id") or "")
+        if QMessageBox.question(self, "Заблокировать", f"Заблокировать @{profile.get('username', '')}?") != QMessageBox.Yes:
+            return
+        def action():
+            self.backend.block_user(user_id)
+            friendship_id = str(profile.get("friendship_id") or "")
+            if friendship_id:
+                self.backend.remove_friend(friendship_id)
+        self._run(action, lambda _result: self.refresh(), "Блокируем пользователя…")
+
+    def unblock_selected_user(self):
+        item = self.blocked_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Блокировка", "Выбери пользователя.")
+            return
+        profile = item.data(Qt.UserRole) or {}
+        user_id = str(profile.get("id") or "")
+        self._run(
+            lambda: self.backend.unblock_user(user_id),
+            lambda _result: self.refresh(),
+            "Снимаем блокировку…",
+        )
+
+
 class ChronicleWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1047,6 +1307,11 @@ class ChronicleWindow(QMainWindow):
         self.account_button.setObjectName("NavButton")
         self.account_button.clicked.connect(self.show_account_dialog)
         side.addWidget(self.account_button)
+        self.social_button = QPushButton("♧   Друзья")
+        self.social_button.setObjectName("NavButton")
+        self.social_button.setEnabled(False)
+        self.social_button.clicked.connect(self.show_friends_dialog)
+        side.addWidget(self.social_button)
         side.addSpacing(24)
         self.nav_home = QPushButton("⌂   Главная")
         self.nav_library = QPushButton("▦   Библиотека")
@@ -1135,9 +1400,19 @@ class ChronicleWindow(QMainWindow):
             label = str(profile.get("display_name") or profile.get("username") or self.backend.email)
             self.account_button.setText(f"◉   {label[:18]}")
             self.account_button.setToolTip(self.backend.email)
+            self.social_button.setEnabled(True)
         else:
             self.account_button.setText("◉   Аккаунт · Гость")
             self.account_button.setToolTip("Вход необязателен. Локальная библиотека работает без аккаунта.")
+            self.social_button.setEnabled(False)
+
+    def show_friends_dialog(self):
+        if not self.backend.is_authenticated:
+            QMessageBox.information(self, "Друзья Chronicle", "Войди в аккаунт Chronicle, чтобы пользоваться друзьями.")
+            self.show_account_dialog()
+            return
+        dialog = FriendsDialog(self.backend, self)
+        dialog.exec()
 
     def show_account_dialog(self):
         dialog = AccountDialog(self.backend, self)
