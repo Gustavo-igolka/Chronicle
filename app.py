@@ -433,7 +433,7 @@ class GameDiscoveryDialog(QDialog):
 
         self.found_paths = sorted(set(candidates), key=lambda value: value.casefold())
         for path in self.found_paths:
-            item = QListWidgetItem(f"{Path(path).parent.name}  —  {Path(path).name}\\n{path}")
+            item = QListWidgetItem(f"{Path(path).parent.name}  —  {Path(path).name}\n{path}")
             item.setData(Qt.UserRole, path)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked)
