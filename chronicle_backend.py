@@ -66,6 +66,7 @@ class ChronicleBackend:
         self.refresh_token = ""
         self.user_id = ""
         self.email = ""
+        self.user_metadata: dict[str, Any] = {}
         self.profile: dict[str, Any] = {}
 
     @property
@@ -163,6 +164,8 @@ class ChronicleBackend:
         self.access_token = access
         self.user_id = user_id
         self.email = str(user.get("email") or "")
+        metadata = user.get("user_metadata") or {}
+        self.user_metadata = metadata if isinstance(metadata, dict) else {}
         self._save_refresh_token(refresh)
 
     def sign_up(
@@ -171,7 +174,14 @@ class ChronicleBackend:
         data = self._request(
             "/auth/v1/signup",
             "POST",
-            {"email": email.strip(), "password": password},
+            {
+                "email": email.strip(),
+                "password": password,
+                "data": {
+                    "chronicle_username": username.strip(),
+                    "chronicle_display_name": display_name.strip(),
+                },
+            },
         )
         if not isinstance(data, dict):
             raise BackendError("Supabase вернул неожиданный ответ регистрации.")
@@ -189,18 +199,27 @@ class ChronicleBackend:
         if not isinstance(data, dict):
             raise BackendError("Supabase вернул неожиданный ответ входа.")
         self._accept_auth_response(data)
-        self.ensure_profile()
+        self.ensure_profile(
+            str(self.user_metadata.get("chronicle_username") or ""),
+            str(self.user_metadata.get("chronicle_display_name") or ""),
+        )
         return data
 
     def restore_session(self) -> bool:
         token = self._load_refresh_token()
         if not token:
             return False
-        data = self._request(
-            "/auth/v1/token?grant_type=refresh_token",
-            "POST",
-            {"refresh_token": token},
-        )
+        try:
+            data = self._request(
+                "/auth/v1/token?grant_type=refresh_token",
+                "POST",
+                {"refresh_token": token},
+            )
+        except BackendError as error:
+            if error.status in (400, 401, 403):
+                self._clear_saved_session()
+                return False
+            raise
         if not isinstance(data, dict):
             self._clear_saved_session()
             return False
@@ -213,6 +232,8 @@ class ChronicleBackend:
         try:
             if token:
                 self._request("/auth/v1/logout", "POST", access_token=token)
+        except BackendError:
+            pass
         finally:
             self._clear_saved_session()
             self.access_token = ""
@@ -232,6 +253,8 @@ class ChronicleBackend:
         return result if isinstance(result, list) else []
 
     def ensure_profile(self, username: str = "", display_name: str = "") -> dict[str, Any]:
+        username = username or str(self.user_metadata.get("chronicle_username") or "")
+        display_name = display_name or str(self.user_metadata.get("chronicle_display_name") or "")
         rows = self._profile_request()
         if rows:
             self.profile = rows[0]
