@@ -166,11 +166,12 @@ class GameEditDialog(QDialog):
 
 
 class GameDetailsDialog(QDialog):
-    def __init__(self, game, play_callback, edit_callback, parent=None):
+    def __init__(self, game, play_callback, edit_callback, remove_callback, parent=None):
         super().__init__(parent)
         self.game = game
         self.play_callback = play_callback
         self.edit_callback = edit_callback
+        self.remove_callback = remove_callback
         self.setWindowTitle(str(game.get("name", APP_NAME)))
         self.setMinimumWidth(510)
         layout = QVBoxLayout(self)
@@ -200,11 +201,15 @@ class GameDetailsDialog(QDialog):
         edit.setObjectName("SecondaryButton")
         close = QPushButton("Закрыть")
         close.setObjectName("SecondaryButton")
+        remove = QPushButton("Убрать из библиотеки")
+        remove.setObjectName("SecondaryButton")
         play = QPushButton("▶  Играть")
         edit.clicked.connect(self.edit_game)
+        remove.clicked.connect(self.remove_game)
         close.clicked.connect(self.accept)
         play.clicked.connect(lambda: self.play_callback(self.game))
         buttons.addWidget(edit)
+        buttons.addWidget(remove)
         buttons.addStretch()
         buttons.addWidget(close)
         buttons.addWidget(play)
@@ -213,6 +218,10 @@ class GameDetailsDialog(QDialog):
     def edit_game(self):
         self.edit_callback(self.game)
         self.accept()
+
+    def remove_game(self):
+        if self.remove_callback(self.game):
+            self.accept()
 
 
 class GameCard(QFrame):
@@ -1149,7 +1158,26 @@ class ChronicleWindow(QMainWindow):
         self.refresh_library()
 
     def show_game_details(self, game):
-        GameDetailsDialog(game, self.launch_game, self.edit_game, self).exec()
+        GameDetailsDialog(
+            game, self.launch_game, self.edit_game, self.remove_game_from_library, self
+        ).exec()
+
+    def remove_game_from_library(self, game):
+        answer = QMessageBox.question(
+            self,
+            APP_NAME,
+            f"Убрать «{game.get('name', 'Unknown game')}» из библиотеки Chronicle?\\n\\n"
+            "Будет удалена только запись из библиотеки. Файлы игры, папка установки "
+            "и сохранения на компьютере останутся нетронутыми.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return False
+        self.games = [entry for entry in self.games if entry is not game]
+        save_library(self.games)
+        self.refresh_library()
+        return True
 
     def launch_game(self, game):
         executable = str(game.get("executable", ""))
