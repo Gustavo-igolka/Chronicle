@@ -22,7 +22,7 @@ from chronicle_backend import ChronicleBackend
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QListWidgetItem,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QMainWindow, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QStackedWidget,
+    QMainWindow, QMessageBox, QProgressDialog, QInputDialog, QPushButton, QScrollArea, QStackedWidget,
     QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -889,8 +889,47 @@ class AccountDialog(QDialog):
             QMessageBox.information(
                 self, "Проверь почту",
                 "Если аккаунт с таким адресом существует, Chronicle отправил письмо "
-                "со ссылкой для сброса пароля. Открой её, задай новый пароль и вернись "
-                "в приложение для входа. Если письма нет, проверь папку «Спам»."
+                "с шестизначным кодом восстановления. Введи этот код в следующем окне. "
+                "Если письма нет, проверь папку «Спам»."
+            )
+            code, accepted = QInputDialog.getText(
+                self, "Код восстановления",
+                "Введи шестизначный код из письма:"
+            )
+            if not accepted:
+                return
+            new_password, accepted = QInputDialog.getText(
+                self, "Новый пароль",
+                "Придумай новый пароль (не менее 6 символов):",
+                QLineEdit.Password,
+            )
+            if not accepted:
+                return
+            confirm_password, accepted = QInputDialog.getText(
+                self, "Подтверждение пароля",
+                "Повтори новый пароль:",
+                QLineEdit.Password,
+            )
+            if not accepted:
+                return
+            if new_password != confirm_password:
+                QMessageBox.warning(self, "Восстановление пароля", "Пароли не совпадают. Запусти восстановление ещё раз.")
+                return
+            if len(new_password) < 6:
+                QMessageBox.warning(self, "Восстановление пароля", "Пароль должен содержать не менее 6 символов.")
+                return
+
+            def reset_done(_result):
+                self.password.clear()
+                self._show_account_state()
+                QMessageBox.information(
+                    self, "Пароль изменён",
+                    "Пароль успешно изменён. Ты уже вошёл в Chronicle; сессия сохранена защищённо."
+                )
+
+            self._start(
+                lambda: self.backend.complete_password_reset(email, code, new_password),
+                reset_done,
             )
 
         self._start(
