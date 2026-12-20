@@ -762,6 +762,9 @@ class AccountDialog(QDialog):
         form.addRow("Отображаемое имя", self.display_name)
         form.addRow("О себе", self.bio)
         form.addRow("Статус", self.status_text)
+        self.password_label = form.labelForField(self.password)
+        self.bio_label = form.labelForField(self.bio)
+        self.status_text_label = form.labelForField(self.status_text)
         layout.addLayout(form)
 
         actions = QHBoxLayout()
@@ -793,6 +796,8 @@ class AccountDialog(QDialog):
         self.email.setText(self.backend.email if authenticated else self.email.text())
         self.email.setReadOnly(authenticated)
         self.password.setVisible(not authenticated)
+        if self.password_label:
+            self.password_label.setVisible(not authenticated)
         self.username.setText(str(profile.get("username", "")))
         self.display_name.setText(str(profile.get("display_name", "")))
         self.bio.setPlainText(str(profile.get("bio", "")))
@@ -801,6 +806,10 @@ class AccountDialog(QDialog):
         self.display_name.setVisible(True)
         self.bio.setVisible(authenticated)
         self.status_text.setVisible(authenticated)
+        if self.bio_label:
+            self.bio_label.setVisible(authenticated)
+        if self.status_text_label:
+            self.status_text_label.setVisible(authenticated)
         self.login_button.setVisible(not authenticated)
         self.signup_button.setVisible(not authenticated)
         self.save_button.setVisible(authenticated)
@@ -848,6 +857,7 @@ class AccountDialog(QDialog):
             return
 
         def done(_result):
+            self.password.clear()
             self._show_account_state()
             QMessageBox.information(self, "Chronicle", "Вход выполнен. Сессия сохранена защищённо.")
         self._start(lambda: self.backend.sign_in(email, password), done)
@@ -872,6 +882,7 @@ class AccountDialog(QDialog):
 
         def done(result):
             if self.backend.is_authenticated:
+                self.password.clear()
                 self._show_account_state()
                 QMessageBox.information(self, "Chronicle", "Аккаунт создан. Добро пожаловать!")
             else:
