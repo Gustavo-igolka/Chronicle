@@ -943,7 +943,7 @@ class ChronicleWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Файл игры не найден. Возможно, игра была перемещена.")
             return
         try:
-            arguments = shlex.split(str(game.get("launch_args", "") or ""), posix=False)
+            arguments = shlex.split(str(game.get("launch_args", "") or "").replace("\\\\", "\\\\\\\\"), posix=True)
             working_directory = str(game.get("working_directory", "") or "").strip()
             cwd = Path(working_directory).expanduser() if working_directory else Path(executable).parent
             if not cwd.is_dir():
