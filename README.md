@@ -4,9 +4,19 @@
 
 > Your games. Your history.
 
-## Current status — Chronicle 0.4
+## Current status — Chronicle 0.5
 
-Chronicle 0.4 adds launch control and data portability:
+Chronicle 0.5 adds user-controlled game discovery:
+
+- Scans `D:\\` by default when that drive exists.
+- Allows adding specific folders from `C:\\` or other drives; the system drive is never scanned automatically.
+- Skips common Windows/system, temporary, cache, and development directories.
+- Filters common installer/uninstaller executables and very small EXE files.
+- Shows discovered executables in a review list with checkboxes; nothing is added until the user confirms.
+- Supports selecting/deselecting all results, duplicate detection, and cancelling a scan.
+- Limits one scan to the first 500 candidates to keep the result list manageable.
+
+Chronicle 0.4 launch-control and backup features remain available:
 
 - Per-game launch arguments, with quoted arguments supported.
 - Per-game working directory, defaulting to the folder containing the game's executable.
@@ -55,8 +65,8 @@ Unsigned applications can still trigger antivirus heuristics; the current build 
 
 ## Planned development
 
-1. Safe, user-controlled game discovery with folder selection and exclusions.
-2. Improved recovery of interrupted game sessions.
+1. Improved recovery of interrupted game sessions.
+2. Better game metadata and icon detection.
 3. Themes, localization, and further interface customization.
 4. Release packaging and clean-machine testing.
 
