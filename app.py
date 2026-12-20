@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,8 @@ STUDIO = "RKC Studio"
 DATA_DIR = Path(os.getenv("APPDATA", str(Path.home()))) / APP_NAME
 LIBRARY_FILE = DATA_DIR / "library.json"
 COVERS_DIR = DATA_DIR / "covers"
+HISTORY_FILE = DATA_DIR / "launch_history.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
 CATEGORIES = ["Без категории", "Экшен", "Приключения", "RPG", "Стратегия", "Симулятор", "Хоррор", "Гонки", "Спорт", "Инди", "Другое"]
 
 
@@ -45,7 +49,7 @@ def load_library() -> list[dict[str, Any]]:
         for key, value in {"name": "Unknown game", "executable": "", "play_seconds": 0,
                            "added_at": 0, "description": "", "category": "Без категории",
                            "favorite": False, "cover": "", "last_played_at": 0,
-                           "launch_count": 0}.items():
+                           "launch_count": 0, "launch_args": "", "working_directory": ""}.items():
             game.setdefault(key, value)
         games.append(game)
     return games
@@ -112,6 +116,13 @@ class GameEditDialog(QDialog):
         cover_row.addWidget(clear)
         layout.addLayout(cover_row)
 
+        self.launch_args = QLineEdit(str(game.get("launch_args", "")))
+        self.launch_args.setPlaceholderText('Например: -windowed -novid')
+        self.working_directory = QLineEdit(str(game.get("working_directory", "")))
+        self.working_directory.setPlaceholderText("По умолчанию — папка EXE")
+        form.addRow("Аргументы запуска", self.launch_args)
+        form.addRow("Рабочая папка", self.working_directory)
+
         self.favorite = QCheckBox("Добавить в избранное")
         self.favorite.setChecked(bool(game.get("favorite", False)))
         layout.addWidget(self.favorite)
@@ -149,6 +160,8 @@ class GameEditDialog(QDialog):
                 "category": self.category.currentText().strip() or "Без категории",
                 "description": self.description.toPlainText().strip(),
                 "favorite": self.favorite.isChecked(), "cover": self.cover,
+                "launch_args": self.launch_args.text().strip(),
+                "working_directory": self.working_directory.text().strip(),
                 "cover_changed": self.cover_changed}
 
 
@@ -252,7 +265,9 @@ class ChronicleWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.games = load_library()
-        self.current_processes: dict[str, tuple[subprocess.Popen, float]] = {}
+        self.current_processes: dict[str, tuple[subprocess.Popen, float, str]] = {}
+        self.history = self.load_history()
+        self.settings = self.load_settings()
         self.setWindowTitle(f"{APP_NAME} — {STUDIO}")
         self.resize(1240, 820)
         self.setMinimumSize(980, 650)
@@ -282,10 +297,17 @@ class ChronicleWindow(QMainWindow):
         self.nav_home = QPushButton("⌂   Главная")
         self.nav_library = QPushButton("▦   Библиотека")
         self.nav_stats = QPushButton("◷   Статистика")
-        for button in (self.nav_home, self.nav_library, self.nav_stats):
+        self.nav_history = QPushButton("▤   История запусков")
+        for button in (self.nav_home, self.nav_library, self.nav_stats, self.nav_history):
             button.setObjectName("NavButton")
             side.addWidget(button)
+        self.nav_history.clicked.connect(lambda: self.show_page(3, "История запусков"))
+        side.addWidget(self.nav_history)
         side.addStretch()
+        settings_button = QPushButton("⚙   Настройки")
+        settings_button.setObjectName("NavButton")
+        settings_button.clicked.connect(self.show_settings)
+        side.addWidget(settings_button)
         add = QPushButton("+   Добавить игру")
         add.clicked.connect(self.add_game)
         side.addWidget(add)
@@ -309,9 +331,11 @@ class ChronicleWindow(QMainWindow):
         self.home_page = self.build_home_page()
         self.library_page = self.build_library_page()
         self.stats_page = self.build_stats_page()
+        self.history_page = self.build_history_page()
         self.stack.addWidget(self.home_page)
         self.stack.addWidget(self.library_page)
         self.stack.addWidget(self.stats_page)
+        self.stack.addWidget(self.history_page)
         self.stack.setCurrentIndex(0)
         content_layout.addWidget(self.stack)
         root_layout.addWidget(sidebar)
@@ -557,7 +581,7 @@ class ChronicleWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         self.page_title.setText(title)
         self.search.setVisible(index == 1)
-        for page_index, button in enumerate((self.nav_home, self.nav_library, self.nav_stats)):
+        for page_index, button in enumerate((self.nav_home, self.nav_library, self.nav_stats, self.nav_history)):
             button.setProperty("active", page_index == index)
             button.style().unpolish(button)
             button.style().polish(button)
@@ -565,8 +589,10 @@ class ChronicleWindow(QMainWindow):
             self.refresh_library()
         elif index == 0:
             self.refresh_home()
-        else:
+        elif index == 2:
             self.refresh_stats()
+        else:
+            self.refresh_history()
 
     def refresh_library(self, *_args):
         if not hasattr(self, "cards_grid"):
@@ -680,6 +706,157 @@ class ChronicleWindow(QMainWindow):
                 card = GameCard(game, self.launch_game, self.show_game_details, self.toggle_favorite)
                 self.home_cards_grid.addWidget(card, index // 3, index % 3)
 
+    def build_history_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 20, 0, 0)
+        layout.setSpacing(12)
+        intro = QLabel("Недавние игровые сессии")
+        intro.setObjectName("SectionTitle")
+        layout.addWidget(intro)
+        self.history_list = QListWidget()
+        layout.addWidget(self.history_list, 1)
+        clear = QPushButton("Очистить историю")
+        clear.setObjectName("SecondaryButton")
+        clear.clicked.connect(self.clear_history)
+        layout.addWidget(clear, 0, Qt.AlignRight)
+        return page
+
+    def load_history(self):
+        try:
+            data = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+            return data[:500] if isinstance(data, list) else []
+        except (OSError, json.JSONDecodeError):
+            return []
+
+    def save_history(self):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        HISTORY_FILE.write_text(json.dumps(self.history[:500], ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def load_settings(self):
+        defaults = {"confirm_launch": False}
+        try:
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                defaults.update(data)
+        except (OSError, json.JSONDecodeError):
+            pass
+        return defaults
+
+    def save_settings(self):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def show_settings(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Настройки Chronicle")
+        dialog.setMinimumWidth(440)
+        layout = QVBoxLayout(dialog)
+        title = QLabel("Настройки Chronicle")
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+        confirm = QCheckBox("Спрашивать подтверждение перед запуском игры")
+        confirm.setChecked(bool(self.settings.get("confirm_launch", False)))
+        layout.addWidget(confirm)
+        note = QLabel("Резервная копия включает библиотеку, статистику, историю запусков и обложки. Файлы самих игр не копируются.")
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QHBoxLayout()
+        export_button = QPushButton("Создать копию…")
+        import_button = QPushButton("Восстановить…")
+        close_button = QPushButton("Сохранить")
+        export_button.setObjectName("SecondaryButton")
+        import_button.setObjectName("SecondaryButton")
+        buttons.addWidget(export_button)
+        buttons.addWidget(import_button)
+        buttons.addStretch()
+        buttons.addWidget(close_button)
+        layout.addLayout(buttons)
+        export_button.clicked.connect(self.export_backup)
+        import_button.clicked.connect(self.import_backup)
+        close_button.clicked.connect(dialog.accept)
+        if dialog.exec() == QDialog.Accepted:
+            self.settings["confirm_launch"] = confirm.isChecked()
+            self.save_settings()
+
+    def export_backup(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить резервную копию", "Chronicle-backup.zip", "Архив ZIP (*.zip)")
+        if not path:
+            return
+        try:
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                if LIBRARY_FILE.is_file():
+                    archive.write(LIBRARY_FILE, "library.json")
+                if HISTORY_FILE.is_file():
+                    archive.write(HISTORY_FILE, "launch_history.json")
+                if SETTINGS_FILE.is_file():
+                    archive.write(SETTINGS_FILE, "settings.json")
+                if COVERS_DIR.is_dir():
+                    for cover in COVERS_DIR.rglob("*"):
+                        if cover.is_file():
+                            archive.write(cover, str(Path("covers") / cover.relative_to(COVERS_DIR)))
+            QMessageBox.information(self, APP_NAME, "Резервная копия создана.")
+        except (OSError, zipfile.BadZipFile) as error:
+            QMessageBox.critical(self, APP_NAME, f"Не удалось создать копию:\\n{error}")
+
+    def import_backup(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Выбери резервную копию", "", "Архив ZIP (*.zip)")
+        if not path:
+            return
+        answer = QMessageBox.question(self, APP_NAME, "Текущая библиотека, история и настройки будут заменены данными из копии. Продолжить?")
+        if answer != QMessageBox.Yes:
+            return
+        allowed = {"library.json", "launch_history.json", "settings.json"}
+        try:
+            with zipfile.ZipFile(path, "r") as archive:
+                names = archive.namelist()
+                if not any(name in names for name in allowed):
+                    raise ValueError("В архиве не найдены данные Chronicle.")
+                for name in names:
+                    normalized = Path(name)
+                    if normalized.is_absolute() or ".." in normalized.parts:
+                        raise ValueError("Архив содержит недопустимый путь.")
+                    if name in allowed:
+                        destination = DATA_DIR / name
+                    elif normalized.parts and normalized.parts[0] == "covers" and len(normalized.parts) > 1:
+                        destination = COVERS_DIR.joinpath(*normalized.parts[1:])
+                    else:
+                        continue
+                    if name.endswith("/"):
+                        destination.mkdir(parents=True, exist_ok=True)
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(archive.read(name))
+            self.games = load_library()
+            self.history = self.load_history()
+            self.settings = self.load_settings()
+            self.refresh_library()
+            self.refresh_history()
+            QMessageBox.information(self, APP_NAME, "Данные Chronicle восстановлены.")
+        except (OSError, ValueError, zipfile.BadZipFile, KeyError) as error:
+            QMessageBox.critical(self, APP_NAME, f"Не удалось восстановить копию:\\n{error}")
+
+    def refresh_history(self):
+        if not hasattr(self, "history_list"):
+            return
+        self.history_list.clear()
+        if not self.history:
+            self.history_list.addItem("История появится после запуска игр.")
+            return
+        for entry in self.history[:200]:
+            stamp = time.strftime("%d.%m.%Y %H:%M", time.localtime(int(entry.get("started_at", 0) or 0)))
+            duration = playtime(entry.get("duration_seconds", 0)) if entry.get("duration_seconds") else "Сессия ещё не завершена"
+            status = " · " + str(entry.get("status", "запущена"))
+            self.history_list.addItem(f"{stamp}  ·  {entry.get('name', 'Unknown game')}  ·  {duration}{status}")
+
+    def clear_history(self):
+        answer = QMessageBox.question(self, APP_NAME, "Удалить всю историю запусков?")
+        if answer == QMessageBox.Yes:
+            self.history = []
+            self.save_history()
+            self.refresh_history()
+
     def refresh_stats(self):
         total = sum(int(g.get("play_seconds", 0) or 0) for g in self.games)
         favorites = sum(1 for g in self.games if g.get("favorite", False))
@@ -721,7 +898,8 @@ class ChronicleWindow(QMainWindow):
             return
         self.games.append({"name": Path(executable).parent.name or Path(executable).stem,
                            "executable": executable, "play_seconds": 0, "added_at": int(time.time()),
-                           "description": "", "category": "Без категории", "favorite": False, "cover": ""})
+                           "description": "", "category": "Без категории", "favorite": False, "cover": "",
+                           "launch_args": "", "working_directory": "", "last_played_at": 0, "launch_count": 0})
         save_library(self.games)
         self.refresh_library()
 
@@ -740,7 +918,7 @@ class ChronicleWindow(QMainWindow):
         if dialog.exec() != QDialog.Accepted:
             return
         values = dialog.values()
-        for key in ("name", "category", "description", "favorite"):
+        for key in ("name", "category", "description", "favorite", "launch_args", "working_directory"):
             game[key] = values[key]
         if values["cover_changed"]:
             game["cover"] = self.import_cover(values["cover"]) if values["cover"] else ""
@@ -757,28 +935,63 @@ class ChronicleWindow(QMainWindow):
 
     def launch_game(self, game):
         executable = str(game.get("executable", ""))
+        if self.settings.get("confirm_launch", False):
+            answer = QMessageBox.question(self, APP_NAME, f"Запустить игру «{game.get('name', 'Unknown game')}»?")
+            if answer != QMessageBox.Yes:
+                return
         if not Path(executable).is_file():
             QMessageBox.warning(self, APP_NAME, "Файл игры не найден. Возможно, игра была перемещена.")
             return
         try:
-            process = subprocess.Popen([executable], cwd=str(Path(executable).parent))
-            self.current_processes[executable] = (process, time.time())
-            game["last_played_at"] = int(time.time())
+            arguments = shlex.split(str(game.get("launch_args", "") or ""), posix=False)
+            working_directory = str(game.get("working_directory", "") or "").strip()
+            cwd = Path(working_directory).expanduser() if working_directory else Path(executable).parent
+            if not cwd.is_dir():
+                QMessageBox.warning(self, APP_NAME, "Указанная рабочая папка не найдена. Проверь настройки запуска игры.")
+                return
+            process = subprocess.Popen([executable, *arguments], cwd=str(cwd))
+            started = time.time()
+            session_id = uuid.uuid4().hex
+            self.current_processes[executable] = (process, started, session_id)
+            game["last_played_at"] = int(started)
             game["launch_count"] = int(game.get("launch_count", 0) or 0) + 1
+            self.history.insert(0, {"id": session_id, "name": game.get("name", "Unknown game"),
+                                    "executable": executable, "started_at": int(started),
+                                    "duration_seconds": 0, "status": "запущена"})
+            self.history = self.history[:500]
+            self.save_history()
+            self.refresh_history()
             save_library(self.games)
             self.refresh_home()
             self.refresh_stats()
         except OSError as error:
             QMessageBox.critical(self, APP_NAME, f"Не удалось запустить игру:\n{error}")
 
+    def closeEvent(self, event):
+        for executable, (process, started, session_id) in list(self.current_processes.items()):
+            for entry in self.history:
+                if entry.get("id") == session_id:
+                    entry["status"] = "Chronicle закрыт во время сессии"
+                    break
+        if self.current_processes:
+            self.save_history()
+        super().closeEvent(event)
+
     def collect_finished_sessions(self):
         changed = False
-        for executable, (process, started) in list(self.current_processes.items()):
+        for executable, (process, started, session_id) in list(self.current_processes.items()):
             if process.poll() is not None:
                 elapsed = max(0, int(time.time() - started))
                 for game in self.games:
                     if str(game.get("executable", "")) == executable:
                         game["play_seconds"] = int(game.get("play_seconds", 0) or 0) + elapsed
+                        for entry in self.history:
+                            if entry.get("id") == session_id:
+                                entry["duration_seconds"] = elapsed
+                                entry["status"] = "завершена"
+                                break
+                        self.save_history()
+                        self.refresh_history()
                         changed = True
                         break
                 del self.current_processes[executable]
